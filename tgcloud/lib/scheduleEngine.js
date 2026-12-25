@@ -1,4 +1,4 @@
-import { db } from 'sdk';
+import { db, kv } from 'sdk';
 import { eq, and } from 'sdk/db';
 import { cycles, cycleAssignments, purchases } from '../schema.js';
 import {
@@ -106,6 +106,29 @@ export async function previewNextSchedule(groupId) {
 }
 
 export async function generateAndPostSchedule(groupId, { nowSec = nowUnix(), rng = Math.random } = {}) {
+  const lockKey = `lock:gen:${groupId}`;
+  let locked = true;
+  try {
+    locked = await kv.add(lockKey, 1, { ttl: 15 });
+  } catch {
+    // if kv unavailable, proceed best-effort
+  }
+  if (!locked) {
+    return { error: 'BUSY' };
+  }
+
+  try {
+    return await generateAndPostScheduleLocked(groupId, { nowSec, rng });
+  } finally {
+    try {
+      await kv.delete(lockKey);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function generateAndPostScheduleLocked(groupId, { nowSec = nowUnix(), rng = Math.random } = {}) {
   const group = await getGroupById(groupId);
   if (!group) throw new Error('GROUP_NOT_FOUND');
 
@@ -120,9 +143,14 @@ export async function generateAndPostSchedule(groupId, { nowSec = nowUnix(), rng
     return { error: 'NO_SECTIONS' };
   }
 
-  // Complete previous active cycle and flag unfinished overdue tasks
-  const prevActive = await getActiveCycle(groupId);
-  if (prevActive) {
+  // Complete ALL previous active cycles and flag unfinished overdue tasks
+  const prevActives = await db
+    .select()
+    .from(cycles)
+    .where(and(eq(cycles.groupId, groupId), eq(cycles.status, 'active')))
+    .all();
+
+  for (const prevActive of prevActives) {
     const prevAssignments = await listCycleAssignments(prevActive.id);
     const wasPastDeadline = prevActive.deadlineAt ? nowSec >= prevActive.deadlineAt : false;
     if (wasPastDeadline) {

@@ -1,4 +1,6 @@
-import { api, kv } from 'sdk';
+import { api, kv, db } from 'sdk';
+import { eq, and, or, ne } from 'sdk/db';
+import { swapRequests } from '../schema.js';
 import { t } from './i18n.js';
 import { isGroupAdmin, getBotUsername } from './auth.js';
 import {
@@ -443,14 +445,30 @@ export async function handleGroupCallback(cb, parts) {
       (a) => !a.isRest && a.status !== 'done' && a.residentId === toResId,
     );
 
-    const swap = await createSwapRequest({
-      groupId: group.id,
-      cycleId: fromAsgn.cycleId,
-      fromAssignmentId: fromAsgn.id,
-      toAssignmentId: targetAsgn?.id ?? null,
-      fromResidentId: fromRes.id,
-      toResidentId: toRes.id,
-    });
+    // Reuse an existing identical pending swap instead of creating a duplicate
+    let swap = await db
+      .select()
+      .from(swapRequests)
+      .where(
+        and(
+          eq(swapRequests.cycleId, fromAsgn.cycleId),
+          eq(swapRequests.fromAssignmentId, fromAsgn.id),
+          eq(swapRequests.toResidentId, toRes.id),
+          eq(swapRequests.status, 'pending'),
+        ),
+      )
+      .get();
+
+    if (!swap) {
+      swap = await createSwapRequest({
+        groupId: group.id,
+        cycleId: fromAsgn.cycleId,
+        fromAssignmentId: fromAsgn.id,
+        toAssignmentId: targetAsgn?.id ?? null,
+        fromResidentId: fromRes.id,
+        toResidentId: toRes.id,
+      });
+    }
 
     const targetPart = targetAsgn
       ? t(group.lang, 'swap_target_section_part', { targetSection: escHtml(targetAsgn.sectionName) })
@@ -527,7 +545,14 @@ export async function handleGroupCallback(cb, parts) {
     }
 
     if (action === 'sd') {
-      await updateSwapRequest(swap.id, { status: 'declined' });
+      const decRes = await db
+        .update(swapRequests)
+        .set({ status: 'declined' })
+        .where(and(eq(swapRequests.id, swap.id), eq(swapRequests.status, 'pending')))
+        .run();
+      if (decRes.rowsAffected === 0) {
+        return safeAnswerCallback(cb.id, t(group.lang, 'swap_already_resolved'), true);
+      }
       await safeAnswerCallback(cb.id);
       const declText = t(group.lang, 'swap_declined_msg', { to: mentionResident(toRes) });
       await sendOrEditMessage(chatId, cb.message?.message_id, declText);
@@ -535,6 +560,16 @@ export async function handleGroupCallback(cb, parts) {
         await trySendDm(fromRes.tgUserId, declText);
       }
       return;
+    }
+
+    // Atomically claim the swap so double-accepts can never run twice
+    const accRes = await db
+      .update(swapRequests)
+      .set({ status: 'accepted' })
+      .where(and(eq(swapRequests.id, swap.id), eq(swapRequests.status, 'pending')))
+      .run();
+    if (accRes.rowsAffected === 0) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'swap_already_resolved'), true);
     }
 
     // Accept swap
@@ -556,7 +591,28 @@ export async function handleGroupCallback(cb, parts) {
       }
     }
 
-    await updateSwapRequest(swap.id, { status: 'accepted' });
+    // Cancel any other pending swaps touching the same assignment(s)
+    const cancelConds = [
+      eq(swapRequests.fromAssignmentId, swap.fromAssignmentId),
+      eq(swapRequests.toAssignmentId, swap.fromAssignmentId),
+    ];
+    if (swap.toAssignmentId) {
+      cancelConds.push(eq(swapRequests.fromAssignmentId, swap.toAssignmentId));
+      cancelConds.push(eq(swapRequests.toAssignmentId, swap.toAssignmentId));
+    }
+    await db
+      .update(swapRequests)
+      .set({ status: 'cancelled' })
+      .where(
+        and(
+          eq(swapRequests.cycleId, swap.cycleId),
+          eq(swapRequests.status, 'pending'),
+          ne(swapRequests.id, swap.id),
+          or(...cancelConds),
+        ),
+      )
+      .run();
+
     await safeAnswerCallback(cb.id);
     const accText = t(group.lang, 'swap_accepted_msg', {
       from: mentionResident(fromRes),

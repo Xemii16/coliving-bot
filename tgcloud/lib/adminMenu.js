@@ -1217,19 +1217,19 @@ export async function handleDmWizardInput(message, state) {
   }
 
   if (state.step === 'res_add_name') {
+    await kv.delete(dmStateKey(userId));
     const pipeIdx = text.indexOf('|');
     const namePart = pipeIdx >= 0 ? text.slice(0, pipeIdx).trim() : text;
     const numPart = pipeIdx >= 0 ? text.slice(pipeIdx + 1).trim() : null;
     await addManualResident(group.id, namePart || text, numPart || null);
-    await kv.delete(dmStateKey(userId));
     await renderResidentsMenu(chatId, group, null);
     return;
   }
 
   if (state.step === 'res_set_number') {
+    await kv.delete(dmStateKey(userId));
     const contactNumber = text === '-' ? null : text.slice(0, 32);
     await updateResident(state.residentId, { contactNumber });
-    await kv.delete(dmStateKey(userId));
     await renderResidentDetail(chatId, group, state.residentId, null);
     return;
   }
@@ -1261,28 +1261,28 @@ export async function handleDmWizardInput(message, state) {
   }
 
   if (state.step === 'sec_add_people') {
+    await kv.delete(dmStateKey(userId));
     const peopleNeeded = Math.max(1, Math.min(20, parseInt(text, 10) || 1));
     await createSection(group.id, {
       name: state.name,
       tasks: state.tasks || [],
       peopleNeeded,
     });
-    await kv.delete(dmStateKey(userId));
     await renderSectionsMenu(chatId, group, null);
     return;
   }
 
   if (state.step === 'sec_rename') {
-    await updateSection(state.sectionId, { name: text });
     await kv.delete(dmStateKey(userId));
+    await updateSection(state.sectionId, { name: text });
     await renderSectionDetail(chatId, group, state.sectionId, null);
     return;
   }
 
   if (state.step === 'sec_edit_tasks') {
+    await kv.delete(dmStateKey(userId));
     const tasks = text === '-' ? [] : text.split('\n').map((s) => s.trim()).filter(Boolean);
     await updateSection(state.sectionId, { tasks });
-    await kv.delete(dmStateKey(userId));
     await renderSectionDetail(chatId, group, state.sectionId, null);
     return;
   }
@@ -1297,10 +1297,10 @@ export async function handleDmWizardInput(message, state) {
       });
       return;
     }
+    await kv.delete(dmStateKey(userId));
     const draft = { ...group, timezone: text };
     const nextRunAt = computeNextRunAt(draft, nowUnix());
     const updated = await updateGroup(group.id, { timezone: text, nextRunAt });
-    await kv.delete(dmStateKey(userId));
     await renderCadenceMenu(chatId, updated, null);
     return;
   }
@@ -1359,9 +1359,9 @@ export async function handleDmWizardInput(message, state) {
   }
 
   if (state.step === 'pur_currency_custom') {
+    await kv.delete(dmStateKey(userId));
     const code = text.toUpperCase().replace(/[^A-Z€₴$£]/g, '').slice(0, 6) || 'UAH';
     const updated = await updateGroup(group.id, { currency: code });
-    await kv.delete(dmStateKey(userId));
     await renderPurchasesMenu(chatId, updated, null);
     return;
   }

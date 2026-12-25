@@ -39,21 +39,8 @@ export async function listActiveGroups() {
 }
 
 export async function ensureGroup(chat, topicId = undefined) {
-  const existing = await getGroupByChatId(chat.id);
-  const title = chat.title || existing?.title || 'Coliving';
-  if (existing) {
-    const patch = {};
-    if (existing.title !== title) patch.title = title;
-    if (!existing.isActive) patch.isActive = true;
-    if (topicId !== undefined && existing.topicId !== topicId) patch.topicId = topicId;
-    if (Object.keys(patch).length > 0) {
-      await db.update(groups).set(patch).where(eq(groups.id, existing.id)).run();
-      return { ...existing, ...patch };
-    }
-    return existing;
-  }
-
-  const inserted = await db
+  const title = chat.title || 'Coliving';
+  await db
     .insert(groups)
     .values({
       chatId: chat.id,
@@ -62,9 +49,21 @@ export async function ensureGroup(chat, topicId = undefined) {
       isActive: true,
       createdAt: nowUnix(),
     })
-    .returning()
+    .onConflictDoNothing({ target: groups.chatId })
     .run();
-  return inserted[0] ?? await getGroupByChatId(chat.id);
+
+  const existing = await getGroupByChatId(chat.id);
+  if (!existing) return null;
+
+  const patch = {};
+  if (chat.title && existing.title !== chat.title) patch.title = chat.title;
+  if (!existing.isActive) patch.isActive = true;
+  if (topicId !== undefined && existing.topicId !== topicId) patch.topicId = topicId;
+  if (Object.keys(patch).length > 0) {
+    await db.update(groups).set(patch).where(eq(groups.id, existing.id)).run();
+    return { ...existing, ...patch };
+  }
+  return existing;
 }
 
 export async function updateGroup(groupId, patch) {
@@ -131,21 +130,9 @@ export async function upsertDiscoveredResident(groupId, tgUser) {
   if (!tgUser || tgUser.is_bot) return null;
   const displayName = formatTgUserName(tgUser);
   const username = tgUser.username || null;
-  const existing = await getResidentByTgUser(groupId, tgUser.id);
-  if (existing) {
-    if (existing.displayName !== displayName || existing.username !== username) {
-      await db
-        .update(residents)
-        .set({ displayName, username })
-        .where(eq(residents.id, existing.id))
-        .run();
-      return { ...existing, displayName, username };
-    }
-    return existing;
-  }
-
   const sortOrder = await getNextResidentSortOrder(groupId);
-  const inserted = await db
+
+  await db
     .insert(residents)
     .values({
       groupId,
@@ -157,27 +144,22 @@ export async function upsertDiscoveredResident(groupId, tgUser) {
       sortOrder,
       createdAt: nowUnix(),
     })
-    .returning()
+    .onConflictDoUpdate({
+      target: [residents.groupId, residents.tgUserId],
+      set: { displayName, username },
+    })
     .run();
-  return inserted[0] ?? await getResidentByTgUser(groupId, tgUser.id);
+
+  return await getResidentByTgUser(groupId, tgUser.id);
 }
 
 export async function enrollResident(groupId, tgUser) {
   if (!tgUser || tgUser.is_bot) return null;
   const displayName = formatTgUserName(tgUser);
   const username = tgUser.username || null;
-  const existing = await getResidentByTgUser(groupId, tgUser.id);
-  if (existing) {
-    await db
-      .update(residents)
-      .set({ displayName, username, status: 'active' })
-      .where(eq(residents.id, existing.id))
-      .run();
-    return { ...existing, displayName, username, status: 'active' };
-  }
-
   const sortOrder = await getNextResidentSortOrder(groupId);
-  const inserted = await db
+
+  await db
     .insert(residents)
     .values({
       groupId,
@@ -189,9 +171,13 @@ export async function enrollResident(groupId, tgUser) {
       sortOrder,
       createdAt: nowUnix(),
     })
-    .returning()
+    .onConflictDoUpdate({
+      target: [residents.groupId, residents.tgUserId],
+      set: { displayName, username, status: 'active' },
+    })
     .run();
-  return inserted[0] ?? await getResidentByTgUser(groupId, tgUser.id);
+
+  return await getResidentByTgUser(groupId, tgUser.id);
 }
 
 export async function addManualResident(groupId, displayName, contactNumber = null) {
@@ -768,4 +754,164 @@ export async function getGroupStats(groupId) {
     unpaidReimbursements,
     rows: Array.from(byResident.values()),
   };
+}
+
+// ---------- Deduplication & Integrity Cleanup ----------
+
+const RESIDENT_STATUS_PRIORITY = {
+  active: 3,
+  paused: 2,
+  discovered: 1,
+  removed: 0,
+};
+
+function compareResidentPriority(a, b) {
+  const pa = RESIDENT_STATUS_PRIORITY[a.status] ?? 0;
+  const pb = RESIDENT_STATUS_PRIORITY[b.status] ?? 0;
+  if (pa !== pb) return pb - pa;
+  if (Boolean(a.isBotAdmin) !== Boolean(b.isBotAdmin)) {
+    return a.isBotAdmin ? -1 : 1;
+  }
+  return a.id - b.id;
+}
+
+export async function deduplicateAllData() {
+  const allGroups = await db.select().from(groups).all();
+  let residentsRemoved = 0;
+  let cyclesFixed = 0;
+
+  for (const group of allGroups) {
+    // 1. Deduplicate residents sharing (groupId, tgUserId) where tgUserId != null
+    const allResidents = await listResidents(group.id);
+    const byTgUser = new Map();
+    for (const r of allResidents) {
+      if (r.tgUserId == null) continue;
+      if (!byTgUser.has(r.tgUserId)) byTgUser.set(r.tgUserId, []);
+      byTgUser.get(r.tgUserId).push(r);
+    }
+
+    for (const dupGroup of byTgUser.values()) {
+      if (dupGroup.length <= 1) continue;
+      dupGroup.sort(compareResidentPriority);
+      const winner = dupGroup[0];
+      const losers = dupGroup.slice(1);
+
+      // Merge useful fields from losers onto winner
+      const patch = {};
+      for (const l of losers) {
+        if (!winner.contactNumber && !patch.contactNumber && l.contactNumber) {
+          patch.contactNumber = l.contactNumber;
+        }
+        if (!winner.username && !patch.username && l.username) {
+          patch.username = l.username;
+        }
+        if (!winner.isBotAdmin && !patch.isBotAdmin && l.isBotAdmin) {
+          patch.isBotAdmin = true;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        await db.update(residents).set(patch).where(eq(residents.id, winner.id)).run();
+      }
+
+      // Remap all foreign logical ID references from loser -> winner
+      for (const l of losers) {
+        if (group.treasurerResidentId === l.id) {
+          await db.update(groups).set({ treasurerResidentId: winner.id }).where(eq(groups.id, group.id)).run();
+          group.treasurerResidentId = winner.id;
+        }
+        await db
+          .update(specialCleanings)
+          .set({ pinnedResidentId: winner.id })
+          .where(and(eq(specialCleanings.groupId, group.id), eq(specialCleanings.pinnedResidentId, l.id)))
+          .run();
+        await db
+          .update(cycleAssignments)
+          .set({ residentId: winner.id })
+          .where(and(eq(cycleAssignments.groupId, group.id), eq(cycleAssignments.residentId, l.id)))
+          .run();
+        await db
+          .update(swapRequests)
+          .set({ fromResidentId: winner.id })
+          .where(and(eq(swapRequests.groupId, group.id), eq(swapRequests.fromResidentId, l.id)))
+          .run();
+        await db
+          .update(swapRequests)
+          .set({ toResidentId: winner.id })
+          .where(and(eq(swapRequests.groupId, group.id), eq(swapRequests.toResidentId, l.id)))
+          .run();
+        await db
+          .update(purchaseRules)
+          .set({ pinnedResidentId: winner.id })
+          .where(and(eq(purchaseRules.groupId, group.id), eq(purchaseRules.pinnedResidentId, l.id)))
+          .run();
+        await db
+          .update(purchases)
+          .set({ assignedResidentId: winner.id })
+          .where(and(eq(purchases.groupId, group.id), eq(purchases.assignedResidentId, l.id)))
+          .run();
+        await db
+          .update(purchases)
+          .set({ boughtByResidentId: winner.id })
+          .where(and(eq(purchases.groupId, group.id), eq(purchases.boughtByResidentId, l.id)))
+          .run();
+        await db
+          .update(purchases)
+          .set({ reimbursePayerResidentId: winner.id })
+          .where(and(eq(purchases.groupId, group.id), eq(purchases.reimbursePayerResidentId, l.id)))
+          .run();
+
+        await db.delete(residents).where(eq(residents.id, l.id)).run();
+        residentsRemoved += 1;
+      }
+    }
+
+    // 2. Deduplicate cycles sharing (groupId, cycleNumber)
+    const allCycles = await db
+      .select()
+      .from(cycles)
+      .where(eq(cycles.groupId, group.id))
+      .orderBy(asc(cycles.id))
+      .all();
+
+    const byCycleNum = new Map();
+    for (const c of allCycles) {
+      if (!byCycleNum.has(c.cycleNumber)) byCycleNum.set(c.cycleNumber, []);
+      byCycleNum.get(c.cycleNumber).push(c);
+    }
+
+    for (const dupCycles of byCycleNum.values()) {
+      if (dupCycles.length <= 1) continue;
+      // Prefer cycle with messageId, then lowest id
+      dupCycles.sort((a, b) => {
+        const aMsg = a.messageId ? 1 : 0;
+        const bMsg = b.messageId ? 1 : 0;
+        if (aMsg !== bMsg) return bMsg - aMsg;
+        return a.id - b.id;
+      });
+      const losers = dupCycles.slice(1);
+      for (const lc of losers) {
+        await db.delete(cycleAssignments).where(eq(cycleAssignments.cycleId, lc.id)).run();
+        await db.delete(swapRequests).where(eq(swapRequests.cycleId, lc.id)).run();
+        await db.delete(cycles).where(eq(cycles.id, lc.id)).run();
+        cyclesFixed += 1;
+      }
+    }
+
+    // 3. Ensure at most one 'active' cycle remains per group
+    const activeCycles = await db
+      .select()
+      .from(cycles)
+      .where(and(eq(cycles.groupId, group.id), eq(cycles.status, 'active')))
+      .orderBy(desc(cycles.cycleNumber), desc(cycles.id))
+      .all();
+
+    if (activeCycles.length > 1) {
+      for (const oldActive of activeCycles.slice(1)) {
+        await db.update(cycles).set({ status: 'completed' }).where(eq(cycles.id, oldActive.id)).run();
+        cyclesFixed += 1;
+      }
+    }
+  }
+
+  return { residentsRemoved, cyclesFixed };
 }

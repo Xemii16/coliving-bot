@@ -6,6 +6,7 @@ import {
   boolean,
   json,
   index,
+  uniqueIndex,
   sql,
 } from 'sdk/db';
 
@@ -56,7 +57,8 @@ export const residents = table('residents', {
   createdAt: integer('created_at').notNull().default(sql`(unixepoch())`),
 }, (t) => ({
   groupStatusIdx: index('idx_residents_group_status').on(t.groupId, t.status),
-  groupTgUserIdx: index('idx_residents_group_tg_user').on(t.groupId, t.tgUserId),
+  groupTgUserIdx: index('idx_residents_group_tg_user').on(t.groupId, t.tgUserId).deprecated('replaced by unique index uidx_residents_group_tg_user'),
+  groupTgUserUidx: uniqueIndex('uidx_residents_group_tg_user').on(t.groupId, t.tgUserId),
 }));
 
 export const sections = table('sections', {
@@ -101,6 +103,7 @@ export const cycles = table('cycles', {
   createdAt: integer('created_at').notNull().default(sql`(unixepoch())`),
 }, (t) => ({
   groupStatusIdx: index('idx_cycles_group_status').on(t.groupId, t.status),
+  groupCycleNumUidx: uniqueIndex('uidx_cycles_group_num').on(t.groupId, t.cycleNumber),
 }));
 
 export const cycleAssignments = table('cycle_assignments', {

@@ -1,4 +1,6 @@
-import { api, kv } from 'sdk';
+import { api, kv, db } from 'sdk';
+import { eq, and } from 'sdk/db';
+import { purchases } from '../schema.js';
 import { t } from './i18n.js';
 import { isGroupAdmin, getBotUsername } from './auth.js';
 import {
@@ -328,14 +330,22 @@ export async function handlePurchaseCallback(cb, parts) {
       return safeAnswerCallback(cb.id, t(lang, 'purchase_not_allowed'), true);
     }
 
-    const updated = await updatePurchase(purchase.id, {
-      status: 'bought',
-      boughtAt: nowUnix(),
-      boughtByResidentId: purchase.assignedResidentId && isAdmin && purchase.assignedResidentId !== buyer.id
-        ? purchase.assignedResidentId
-        : buyer.id,
-      currency: purchase.currency || group.currency,
-    });
+    const boughtRes = await db
+      .update(purchases)
+      .set({
+        status: 'bought',
+        boughtAt: nowUnix(),
+        boughtByResidentId: purchase.assignedResidentId && isAdmin && purchase.assignedResidentId !== buyer.id
+          ? purchase.assignedResidentId
+          : buyer.id,
+        currency: purchase.currency || group.currency,
+      })
+      .where(and(eq(purchases.id, purchase.id), eq(purchases.status, 'pending')))
+      .run();
+    if (boughtRes.rowsAffected === 0) {
+      return safeAnswerCallback(cb.id, t(lang, 'purchase_already_bought'), true);
+    }
+    const updated = await getPurchaseById(purchase.id);
 
     await refreshPurchaseCard(group, updated);
     if (updated.cycleId) await refreshScheduleMessage(updated.cycleId);
@@ -468,11 +478,19 @@ export async function handlePurchaseCallback(cb, parts) {
   // Request compensation from Joint Fund (defaulting to Treasurer)
   if (action === 'rf') {
     const payerId = group.treasurerResidentId ?? null;
-    const updated = await updatePurchase(purchase.id, {
-      reimburseStatus: 'requested',
-      reimbursePayerResidentId: payerId,
-      reimburseRequestedAt: nowUnix(),
-    });
+    const reqRes = await db
+      .update(purchases)
+      .set({
+        reimburseStatus: 'requested',
+        reimbursePayerResidentId: payerId,
+        reimburseRequestedAt: nowUnix(),
+      })
+      .where(and(eq(purchases.id, purchase.id), eq(purchases.reimburseStatus, 'none')))
+      .run();
+    if (reqRes.rowsAffected === 0) {
+      return safeAnswerCallback(cb.id, t(lang, 'saved'), false);
+    }
+    const updated = await getPurchaseById(purchase.id);
     const isPrivate = cb.message?.chat?.type === 'private';
     await safeAnswerCallback(cb.id);
     await sendOrUpdateReimbursementMessage(group, updated, chatId, cb.message?.message_id, {
@@ -495,10 +513,18 @@ export async function handlePurchaseCallback(cb, parts) {
       return safeAnswerCallback(cb.id, t(lang, 'purchase_not_allowed'), true);
     }
 
-    const updated = await updatePurchase(purchase.id, {
-      reimburseStatus: 'compensated',
-      reimbursePaidAt: nowUnix(),
-    });
+    const paidRes = await db
+      .update(purchases)
+      .set({
+        reimburseStatus: 'compensated',
+        reimbursePaidAt: nowUnix(),
+      })
+      .where(and(eq(purchases.id, purchase.id), eq(purchases.reimburseStatus, 'requested')))
+      .run();
+    if (paidRes.rowsAffected === 0) {
+      return safeAnswerCallback(cb.id, t(lang, 'saved'), false);
+    }
+    const updated = await getPurchaseById(purchase.id);
 
     await safeAnswerCallback(
       cb.id,
