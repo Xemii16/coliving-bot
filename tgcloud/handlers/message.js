@@ -35,6 +35,7 @@ import {
   openGroupPickerInDm,
   handleDmWizardInput,
 } from '../lib/adminMenu.js';
+import { buildMiniAppUrl, ensureDmMenuButton } from '../lib/miniApp.js';
 
 function parseCommand(text) {
   if (!text || typeof text !== 'string' || !text.startsWith('/')) return null;
@@ -101,12 +102,35 @@ export default async function (message, _ctx) {
         await trySendDm(user.id, t(group?.lang || 'en', 'help_text'));
         return;
       }
+      await ensureDmMenuButton(user.id);
       await api.sendMessage({
         chat_id: chat.id,
         text: t('en', 'welcome_dm'),
         parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[
+            { text: t('en', 'open_mini_app_btn'), web_app: { url: buildMiniAppUrl() } },
+          ]],
+        },
       });
       await openGroupPickerInDm(user.id);
+      return;
+    }
+
+    if (parsed?.cmd === 'app') {
+      await kv.delete(dmStateKey(user.id));
+      await kv.delete(dmCostPromptKey(user.id));
+      await ensureDmMenuButton(user.id);
+      await api.sendMessage({
+        chat_id: chat.id,
+        text: t('en', 'open_mini_app_dm_prompt'),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[
+            { text: t('en', 'open_mini_app_btn'), web_app: { url: buildMiniAppUrl() } },
+          ]],
+        },
+      });
       return;
     }
 

@@ -1,4 +1,8 @@
 {
+  "static": {
+    "source": "miniapp",
+    "spa": true
+  },
   "schedules": {
     "scheduler-tick": {
       "task": "schedulerTick",

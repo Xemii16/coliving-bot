@@ -62,11 +62,15 @@ export const STRINGS = {
     pick_group: 'Select a coliving group to manage:',
     open_admin_btn: '⚙️ Open Admin Panel',
     open_admin_prompt: 'Admins can configure this coliving privately in DM:',
+    open_mini_app_btn: '📱 Open Mini App',
+    mini_app_menu_btn: 'Coliving Hub',
+    open_mini_app_dm_prompt: '📱 Open the Coliving Hub Mini App to manage tasks, swaps, purchases, and admin settings:',
     join_roster_btn: '🙋 Join Roster',
     join_success: '✅ {name} joined the cleaning roster!',
     join_already: '{name}, you are already in the cleaning roster.',
     help_text:
       '<b>Coliving Bot Commands</b>\n\n' +
+      '/app — Open the Mini App (in DM)\n' +
       '/join — Join the cleaning roster\n' +
       '/schedule — Show the current cleaning schedule\n' +
       '/my — Show your cleaning duties &amp; purchases\n' +
@@ -463,11 +467,15 @@ export const STRINGS = {
     pick_group: 'Оберіть групу колівингу:',
     open_admin_btn: '⚙️ Панель адміна',
     open_admin_prompt: 'Адміністратори можуть налаштувати колівинг приватно в особистих:',
+    open_mini_app_btn: '📱 Відкрити Mini App',
+    mini_app_menu_btn: 'Coliving Hub',
+    open_mini_app_dm_prompt: '📱 Відкрийте Coliving Hub Mini App, щоб керувати завданнями, обмінами, покупками та налаштуваннями:',
     join_roster_btn: '🙋 Приєднатися',
     join_success: '✅ {name} додано до списку прибирання!',
     join_already: '{name}, ви вже у списку прибирання.',
     help_text:
       '<b>Команди Coliving Bot</b>\n\n' +
+      '/app — Відкрити Mini App (в особистих)\n' +
       '/join — Приєднатися до списку прибирання\n' +
       '/schedule — Показати поточний графік\n' +
       '/my — Ваші завдання та покупки\n' +

@@ -55,6 +55,7 @@ import {
 import { previewNextSchedule, generateAndPostSchedule, refreshScheduleMessage } from './scheduleEngine.js';
 import { buildAdminCheckoffMessage, cycleAssignmentAdminStatus } from './groupActions.js';
 import { createAndPostPurchase } from './purchaseEngine.js';
+import { buildMiniAppUrl } from './miniApp.js';
 
 const DM_STATE_TTL_SEC = 1800;
 const PRESET_CURRENCIES = ['UAH', 'EUR', 'USD', 'PLN'];
@@ -140,6 +141,9 @@ async function renderDashboard(chatId, group, messageId) {
   });
 
   const keyboard = [
+    [
+      { text: t(lang, 'open_mini_app_btn'), web_app: { url: buildMiniAppUrl({ groupId: group.id, tab: 'admin' }) } },
+    ],
     [
       { text: t(lang, 'adm_btn_residents'), callback_data: `a:r:${group.id}` },
       { text: t(lang, 'adm_btn_sections'), callback_data: `a:s:${group.id}` },
