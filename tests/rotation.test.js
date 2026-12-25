@@ -180,13 +180,16 @@ test('auto_balance rotates residents through sections they have not cleaned long
   }
 });
 
-test('standalone pinned special cleanings & attached specials are included properly', () => {
+test('standalone pinned special cleanings & attached specials are included properly (1 person per section, no checklists)', () => {
   const res = generateAssignments({
     mode: 'auto_balance',
     residents: residents4,
-    sections: [{ id: 10, name: 'Kitchen', tasks: ['Floor'], peopleNeeded: 2 }],
+    sections: [
+      { id: 10, roomName: 'Kitchen', name: 'Floor & Sink', tasks: ['Ignored legacy checklist'], peopleNeeded: 3 },
+      { id: 11, roomName: 'Kitchen', name: 'Stove & Counter', tasks: [] },
+    ],
     standaloneSpecials: [
-      { id: 99, title: 'Clean fridge', notes: 'Remove expired food', peopleNeeded: 1, pinnedResidentId: 4 },
+      { id: 99, title: 'Clean fridge', notes: 'Remove expired food', peopleNeeded: 2, pinnedResidentId: 4 },
     ],
     attachedSpecialsBySection: {
       10: [{ id: 100, title: 'Descale kettle' }],
@@ -197,12 +200,17 @@ test('standalone pinned special cleanings & attached specials are included prope
   const fridge = res.assignments.find((a) => a.specialCleaningId === 99);
   assert.ok(fridge);
   assert.equal(fridge.residentId, 4);
-  assert.deepEqual(fridge.tasks, ['Remove expired food']);
+  assert.deepEqual(fridge.tasks, []);
   assert.ok(!res.rests.includes(4)); // Pinned resident should not appear in Rest
 
-  const kitchenSlots = res.assignments.filter((a) => a.sectionId === 10);
-  assert.equal(kitchenSlots.length, 2);
-  assert.ok(kitchenSlots[0].tasks.includes('✨ Descale kettle'));
+  // Strictly 1 slot per section even if legacy peopleNeeded > 1
+  const sec10Slots = res.assignments.filter((a) => a.sectionId === 10);
+  const sec11Slots = res.assignments.filter((a) => a.sectionId === 11);
+  assert.equal(sec10Slots.length, 1);
+  assert.equal(sec11Slots.length, 1);
+  assert.equal(sec10Slots[0].roomName, 'Kitchen');
+  assert.deepEqual(sec10Slots[0].tasks, ['✨ Descale kettle']);
+  assert.notEqual(sec10Slots[0].residentId, sec11Slots[0].residentId);
 });
 
 test('pickNextPurchaseResident chooses lowest count then oldest timestamp', () => {
