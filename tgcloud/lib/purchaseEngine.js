@@ -262,7 +262,7 @@ export async function postPurchasesList(group) {
   });
 }
 
-async function refreshPurchaseCard(group, purchase) {
+export async function refreshPurchaseCard(group, purchase) {
   if (!purchase.groupMessageId) return;
   const residentsById = await getResidentsMap(group.id);
   const botUsername = await getBotUsername();
@@ -545,7 +545,7 @@ export async function handlePurchaseCallback(cb, parts) {
   return safeAnswerCallback(cb.id);
 }
 
-async function sendOrUpdateReimbursementMessage(group, purchase, chatId, messageId, { fromDm = false } = {}) {
+export async function sendOrUpdateReimbursementMessage(group, purchase, chatId, messageId, { fromDm = false } = {}) {
   const lang = group.lang || 'en';
   const residentsById = await getResidentsMap(group.id);
   const buyer = residentsById.get(purchase.boughtByResidentId ?? purchase.assignedResidentId);

@@ -95,6 +95,26 @@ export async function getManagedGroupsForUser(tgUserId) {
   return managed;
 }
 
+export async function getAccessibleGroupsForUser(tgUserId) {
+  if (!tgUserId) return [];
+  const active = await listActiveGroups();
+  const result = [];
+  for (const group of active) {
+    const [resident, isAdmin] = await Promise.all([
+      getResidentByTgUser(group.id, tgUserId),
+      isGroupAdmin(group, tgUserId),
+    ]);
+    if (isAdmin || (resident && resident.status !== 'removed')) {
+      result.push({
+        group,
+        isAdmin,
+        resident: resident && resident.status !== 'removed' ? resident : null,
+      });
+    }
+  }
+  return result;
+}
+
 export async function buildAdminDeepLink(chatId) {
   const username = await getBotUsername();
   if (!username) return null;
