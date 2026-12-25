@@ -418,5 +418,13 @@ export class BotApiError extends Error {
   }
 }
 
+export class EndpointError extends Error {
+  constructor(description, parameters = {}) {
+    super(description);
+    this.description = description;
+    this.parameters = parameters;
+  }
+}
+
 export const tasks = { async enqueue() {} };
 export default db;
