@@ -61,7 +61,6 @@ const PRESET_CURRENCIES = ['UAH', 'EUR', 'USD', 'PLN'];
 
 const ROTATION_SHORT = { s: 'shift', sr: 'smart_random', ab: 'auto_balance' };
 const CADENCE_SHORT = { m: 'manual', w: 'weekly', b: 'biweekly', n: 'every_n_days' };
-const VERIFY_SHORT = { ta: 'trust_admin', pr: 'photo_required', aa: 'admin_approve' };
 
 export function dmStateKey(tgUserId) {
   return `dm_state:${tgUserId}`;
@@ -827,13 +826,6 @@ export async function handleAdminCallback(cb, parts) {
     await renderVerifyMenu(chatId, group, messageId);
     return;
   }
-  if (action === 'vm') {
-    const nextMode = VERIFY_SHORT[parts[3]] || 'trust_admin';
-    const updated = await updateGroup(group.id, { verifyMode: nextMode });
-    await safeAnswerCallback(cb.id, t(lang, 'saved'), false);
-    await renderVerifyMenu(chatId, updated, messageId);
-    return;
-  }
   if (action === 'vc') {
     const cycle = await getActiveCycle(group.id);
     if (!cycle) return safeAnswerCallback(cb.id, t(lang, 'no_active_cycle'), true);
@@ -1278,14 +1270,8 @@ async function renderPurchaseRulesMenu(chatId, group, messageId) {
 
 async function renderVerifyMenu(chatId, group, messageId) {
   const lang = group.lang || 'en';
-  const text = t(lang, 'adm_ver_title', {
-    mode: t(lang, `verify_${group.verifyMode}`),
-  });
-  const mark = (m) => (group.verifyMode === m ? '✅ ' : '');
+  const text = t(lang, 'adm_ver_title');
   const keyboard = [
-    [{ text: `${mark('trust_admin')}${t(lang, 'verify_trust_admin')}`, callback_data: `a:vm:${group.id}:ta` }],
-    [{ text: `${mark('photo_required')}${t(lang, 'verify_photo_required')}`, callback_data: `a:vm:${group.id}:pr` }],
-    [{ text: `${mark('admin_approve')}${t(lang, 'verify_admin_approve')}`, callback_data: `a:vm:${group.id}:aa` }],
     [
       { text: t(lang, 'adm_ver_checkoff_now'), callback_data: `a:vc:${group.id}` },
       { text: t(lang, 'adm_ver_stats'), callback_data: `a:vs:${group.id}` },

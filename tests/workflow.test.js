@@ -11,7 +11,7 @@ import {
   getCycleById,
 } from '../tgcloud/lib/dbHelpers.js';
 import { generateAndPostSchedule } from '../tgcloud/lib/scheduleEngine.js';
-import { handleGroupCallback, handleProofPhotoInput } from '../tgcloud/lib/groupActions.js';
+import { handleGroupCallback } from '../tgcloud/lib/groupActions.js';
 import schedulerTick from '../tgcloud/tasks/schedulerTick.js';
 import myChatMemberHandler from '../tgcloud/handlers/my_chat_member.js';
 import messageHandler from '../tgcloud/handlers/message.js';
@@ -216,43 +216,40 @@ test('group slash commands route replies to DM and fall back to compact link whe
   assert.ok(lastDm.params.text.includes('Coliving Stats'));
 });
 
-test('photo_required mode prompts in DM and enforces photo proof for non-admins', async () => {
+test('My Tasks shows only Mark Done (no photo button) and marks done directly regardless of legacy verifyMode', async () => {
   resetMockState({
     apiHandler: (method, params) => {
       if (method === 'getChatMember') return { status: params.user_id === 1 ? 'creator' : 'member' };
     },
   });
 
-  const group = await ensureGroup({ id: -2002, title: 'Strict House' });
+  const group = await ensureGroup({ id: -2002, title: 'Trust House' });
   await updateGroup(group.id, { verifyMode: 'photo_required' });
   await enrollResident(group.id, { id: 1, first_name: 'Admin' });
   const bob = await enrollResident(group.id, { id: 2, first_name: 'Bob' });
-  await createSection(group.id, { name: 'Kitchen', tasks: ['Floor'], peopleNeeded: 1 });
-  await createSection(group.id, { name: 'Hall', tasks: ['Sweep'], peopleNeeded: 1 });
+  await createSection(group.id, { name: 'Kitchen' });
+  await createSection(group.id, { name: 'Hall' });
 
-  const { assignments } = await generateAndPostSchedule(group.id);
+  const { cycle, assignments } = await generateAndPostSchedule(group.id);
   const bobAsgn = assignments.find((a) => a.residentId === bob.id);
-  const groupBefore = getApiCalls('sendMessage').filter((c) => c.params.chat_id === -2002).length;
 
-  // Tapping Done without photo prompts in Bob's DM (zero group spam) and does NOT mark done
+  // My Tasks in DM has only g:dn (no g:ph photo button)
   await handleGroupCallback(
-    { id: 'p1', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: -2002, type: 'supergroup' }, message_id: 100 } },
+    { id: 'mt1', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: -2002, type: 'supergroup' }, message_id: cycle.messageId } },
+    ['g', 'my', String(cycle.id)],
+  );
+  const dmMy = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 2).at(-1);
+  const cbs = dmMy.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.deepEqual(cbs, [`g:dn:${bobAsgn.id}`]);
+
+  // Tapping Done immediately marks task done (no photo prompt, no admin review queue)
+  await handleGroupCallback(
+    { id: 'p1', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: 2, type: 'private' }, message_id: 100 } },
     ['g', 'dn', String(bobAsgn.id)],
   );
-  assert.equal((await getAssignmentById(bobAsgn.id)).status, 'pending');
-  assert.equal(getApiCalls('sendMessage').filter((c) => c.params.chat_id === -2002).length, groupBefore);
-  assert.ok(getApiCalls('sendMessage').some((c) => c.params.chat_id === 2));
-
-  // Sending photo in DM completes it
-  await messageHandler({
-    chat: { id: 2, type: 'private' },
-    from: { id: 2, first_name: 'Bob' },
-    message_id: 300,
-    photo: [{ file_id: 'thumb' }, { file_id: 'proof_full' }],
-  });
   const doneAsgn = await getAssignmentById(bobAsgn.id);
   assert.equal(doneAsgn.status, 'done');
-  assert.equal(doneAsgn.proofPhotoFileId, 'proof_full');
+  assert.equal(doneAsgn.completedByAdmin, false);
 });
 
 test('schedulerTick sends pre-deadline reminder and overdue ping once each', async () => {

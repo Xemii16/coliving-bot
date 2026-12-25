@@ -220,8 +220,6 @@ export function renderScheduleMessage(
     let note = '';
     if (item.status === 'done' && item.completedByAdmin) {
       note = ` <i>(${escHtml(t(lang, 'schedule_done_by_admin'))})</i>`;
-    } else if (item.status === 'pending_review') {
-      note = ` <i>(${escHtml(t(lang, 'schedule_pending_review'))})</i>`;
     } else if (item.status === 'redo') {
       note = ` <i>(${escHtml(t(lang, 'schedule_redo'))})</i>`;
     }

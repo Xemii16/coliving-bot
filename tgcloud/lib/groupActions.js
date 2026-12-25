@@ -1,4 +1,4 @@
-import { api, kv, db } from 'sdk';
+import { api, db } from 'sdk';
 import { eq, and, or, ne } from 'sdk/db';
 import { swapRequests } from '../schema.js';
 import { t } from './i18n.js';
@@ -6,7 +6,6 @@ import { isGroupAdmin, getBotUsername } from './auth.js';
 import {
   nowUnix,
   getGroupById,
-  listResidents,
   getResidentById,
   getResidentByTgUser,
   enrollResident,
@@ -35,14 +34,8 @@ import {
 } from './formatters.js';
 import { refreshScheduleMessage } from './scheduleEngine.js';
 
-const DM_PHOTO_TTL_SEC = 1800;
-
 export function groupPromptKey(chatId, tgUserId) {
   return `prompt:${chatId}:${tgUserId}`;
-}
-
-export function dmPhotoPromptKey(tgUserId) {
-  return `photo_dm:${tgUserId}`;
 }
 
 async function dmStartAlertText(lang) {
@@ -80,8 +73,7 @@ export async function sendMyTasksToDm(tgUserId, group) {
       lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(title)}</b>`);
       if (a.status !== 'done') {
         keyboard.push([
-          { text: `${t(lang, 'btn_mark_done')} · ${title.slice(0, 18)}`, callback_data: `g:dn:${a.id}` },
-          { text: t(lang, 'btn_attach_photo'), callback_data: `g:ph:${a.id}` },
+          { text: `${t(lang, 'btn_mark_done')} · ${title.slice(0, 24)}`, callback_data: `g:dn:${a.id}` },
         ]);
       }
     }
@@ -100,33 +92,6 @@ export async function sendMyTasksToDm(tgUserId, group) {
   return await trySendDm(tgUserId, lines.join('\n').trim(), {
     reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
   });
-}
-
-async function notifyAdminsForReview(group, text, replyMarkup) {
-  const adminTgIds = new Set();
-  try {
-    const admins = await api.getChatAdministrators({ chat_id: group.chatId });
-    if (Array.isArray(admins)) {
-      for (const m of admins) {
-        if (m?.user && !m.user.is_bot) adminTgIds.add(m.user.id);
-      }
-    }
-  } catch {
-    // ignore if unavailable
-  }
-  const allResidents = await listResidents(group.id);
-  for (const r of allResidents) {
-    if (r.isBotAdmin && r.tgUserId && r.status !== 'removed') {
-      adminTgIds.add(r.tgUserId);
-    }
-  }
-
-  let delivered = 0;
-  for (const adminId of adminTgIds) {
-    const res = await trySendDm(adminId, text, { reply_markup: replyMarkup });
-    if (res.ok) delivered += 1;
-  }
-  return delivered > 0;
 }
 
 export async function handleGroupCallback(cb, parts) {
@@ -168,8 +133,7 @@ export async function handleGroupCallback(cb, parts) {
       lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(title)}</b>`);
       if (a.status !== 'done') {
         keyboard.push([
-          { text: `${t(group.lang, 'btn_mark_done')} · ${title.slice(0, 20)}`, callback_data: `g:dn:${a.id}` },
-          { text: t(group.lang, 'btn_attach_photo'), callback_data: `g:ph:${a.id}` },
+          { text: `${t(group.lang, 'btn_mark_done')} · ${title.slice(0, 24)}`, callback_data: `g:dn:${a.id}` },
         ]);
       }
     }
@@ -196,65 +160,6 @@ export async function handleGroupCallback(cb, parts) {
       return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
     }
 
-    // Photo required mode (admin override always bypasses)
-    if (group.verifyMode === 'photo_required' && !isAdmin && !asgn.proofPhotoFileId) {
-      await kv.set(
-        dmPhotoPromptKey(user.id),
-        { type: 'proof_photo', groupId: group.id, assignmentId: asgn.id },
-        { ttl: DM_PHOTO_TTL_SEC },
-      );
-      const dm = await trySendDm(
-        user.id,
-        t(group.lang, 'photo_required_prompt_dm', {
-          title: escHtml(group.title),
-          section: escHtml(formatAssignmentTitle(asgn)),
-        }),
-      );
-      if (!dm.ok) {
-        await kv.delete(dmPhotoPromptKey(user.id));
-        return safeAnswerCallback(cb.id, await dmStartAlertText(group.lang), true);
-      }
-      await safeAnswerCallback(cb.id, t(group.lang, 'dm_sent_photo'), false);
-      return;
-    }
-
-    if (group.verifyMode === 'admin_approve' && !isAdmin) {
-      await updateAssignment(asgn.id, {
-        status: 'pending_review',
-        completedAt: nowUnix(),
-        completedByTgId: user.id,
-        completedByAdmin: false,
-      });
-      const reviewText = t(group.lang, 'review_request_msg', {
-        name: mentionResident(resident),
-        section: escHtml(formatAssignmentTitle(asgn)),
-      });
-      const reviewMarkup = {
-        inline_keyboard: [[
-          { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
-          { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
-        ]],
-      };
-      const reachedAdmin = await notifyAdminsForReview(group, reviewText, reviewMarkup);
-      if (!reachedAdmin) {
-        await sendGroupMessageWithMigration(group, reviewText, { reply_markup: reviewMarkup });
-      }
-      await safeAnswerCallback(
-        cb.id,
-        t(group.lang, 'task_marked_review', { section: formatAssignmentTitle(asgn) }).replace(/<[^>]+>/g, ''),
-        false,
-      );
-      if (cb.message?.chat?.type === 'private' && cb.message?.message_id) {
-        await sendOrEditMessage(
-          chatId,
-          cb.message.message_id,
-          t(group.lang, 'task_marked_review', { section: escHtml(formatAssignmentTitle(asgn)) }),
-        );
-      }
-      await refreshScheduleMessage(asgn.cycleId);
-      return;
-    }
-
     const byAdmin = !isOwner && isAdmin;
     await updateAssignment(asgn.id, {
       status: 'done',
@@ -265,64 +170,6 @@ export async function handleGroupCallback(cb, parts) {
     const msgKey = byAdmin ? 'task_marked_done_admin' : 'task_marked_done';
     await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: formatAssignmentTitle(asgn) }).replace(/<[^>]+>/g, ''), false);
     if (cb.message?.chat?.type === 'private' && cb.message?.message_id) {
-      await sendOrEditMessage(
-        chatId,
-        cb.message.message_id,
-        t(group.lang, msgKey, { section: escHtml(formatAssignmentTitle(asgn)) }),
-      );
-    }
-    await refreshScheduleMessage(asgn.cycleId);
-    return;
-  }
-
-  if (action === 'ph') {
-    const assignmentId = Number(parts[2]);
-    const asgn = await getAssignmentById(assignmentId);
-    if (!asgn) return safeAnswerCallback(cb.id, 'Task not found', true);
-    const group = await getGroupById(asgn.groupId);
-    const resident = await getResidentById(asgn.residentId);
-    const isAdmin = await isGroupAdmin(group, user.id);
-    if (resident?.tgUserId !== user.id && !isAdmin) {
-      return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
-    }
-    await kv.set(
-      dmPhotoPromptKey(user.id),
-      { type: 'proof_photo', groupId: group.id, assignmentId: asgn.id },
-      { ttl: DM_PHOTO_TTL_SEC },
-    );
-    const dm = await trySendDm(
-      user.id,
-      t(group.lang, 'photo_prompt_dm', {
-        title: escHtml(group.title),
-        section: escHtml(formatAssignmentTitle(asgn)),
-      }),
-    );
-    if (!dm.ok) {
-      await kv.delete(dmPhotoPromptKey(user.id));
-      return safeAnswerCallback(cb.id, await dmStartAlertText(group.lang), true);
-    }
-    await safeAnswerCallback(cb.id, t(group.lang, 'dm_sent_photo'), false);
-    return;
-  }
-
-  if (action === 'ap' || action === 'rd') {
-    const assignmentId = Number(parts[2]);
-    const asgn = await getAssignmentById(assignmentId);
-    if (!asgn) return safeAnswerCallback(cb.id, 'Task not found', true);
-    const group = await getGroupById(asgn.groupId);
-    if (!(await isGroupAdmin(group, user.id))) {
-      return safeAnswerCallback(cb.id, t(group.lang, 'not_admin'), true);
-    }
-    const nextStatus = action === 'ap' ? 'done' : 'redo';
-    await updateAssignment(asgn.id, {
-      status: nextStatus,
-      completedAt: nextStatus === 'done' ? nowUnix() : null,
-      completedByTgId: user.id,
-      completedByAdmin: nextStatus === 'done',
-    });
-    const msgKey = nextStatus === 'done' ? 'task_marked_done_admin' : 'task_marked_redo';
-    await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: formatAssignmentTitle(asgn) }).replace(/<[^>]+>/g, ''), false);
-    if (cb.message?.message_id) {
       await sendOrEditMessage(
         chatId,
         cb.message.message_id,
@@ -691,65 +538,4 @@ async function buildSwapTargetPicker(group, cycle, fromAsgn) {
     text: t(lang, 'swap_pick_to', { section: escHtml(formatAssignmentTitle(fromAsgn)) }),
     replyMarkup: { inline_keyboard: keyboard },
   };
-}
-
-export async function handleProofPhotoInput(message, promptState) {
-  const isPrivate = message.chat?.type === 'private';
-  const promptKey = isPrivate
-    ? dmPhotoPromptKey(message.from.id)
-    : groupPromptKey(message.chat.id, message.from.id);
-
-  const photos = message.photo;
-  if (!Array.isArray(photos) || photos.length === 0) return false;
-  const bestPhoto = photos[photos.length - 1];
-  const asgn = await getAssignmentById(promptState.assignmentId);
-  if (!asgn) {
-    await kv.delete(promptKey);
-    return true;
-  }
-  const group = await getGroupById(asgn.groupId);
-  const resident = await getResidentById(asgn.residentId);
-  const isAdmin = await isGroupAdmin(group, message.from.id);
-  const needsReview = group.verifyMode === 'admin_approve' && !isAdmin;
-
-  await updateAssignment(asgn.id, {
-    proofPhotoFileId: bestPhoto.file_id,
-    status: needsReview ? 'pending_review' : 'done',
-    completedAt: nowUnix(),
-    completedByTgId: message.from.id,
-    completedByAdmin: false,
-  });
-
-  await kv.delete(promptKey);
-
-  const replyText = t(group.lang, needsReview ? 'photo_saved_review' : 'photo_saved_done', {
-    section: escHtml(formatAssignmentTitle(asgn)),
-  });
-
-  if (needsReview) {
-    const reviewText = t(group.lang, 'review_request_msg', {
-      name: mentionResident(resident),
-      section: escHtml(formatAssignmentTitle(asgn)),
-    });
-    const reviewMarkup = {
-      inline_keyboard: [[
-        { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
-        { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
-      ]],
-    };
-    const reachedAdmin = await notifyAdminsForReview(group, reviewText, reviewMarkup);
-    if (!reachedAdmin) {
-      await sendGroupMessageWithMigration(group, reviewText, { reply_markup: reviewMarkup });
-    }
-  }
-
-  await api.sendMessage({
-    chat_id: message.chat.id,
-    reply_to_message_id: message.message_id,
-    text: replyText,
-    parse_mode: 'HTML',
-  });
-
-  await refreshScheduleMessage(asgn.cycleId);
-  return true;
 }

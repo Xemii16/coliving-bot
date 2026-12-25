@@ -20,9 +20,7 @@ import {
 import { postCurrentSchedule } from '../lib/scheduleEngine.js';
 import {
   groupPromptKey,
-  dmPhotoPromptKey,
   sendMyTasksToDm,
-  handleProofPhotoInput,
 } from '../lib/groupActions.js';
 import {
   dmCostPromptKey,
@@ -62,7 +60,6 @@ export default async function (message, _ctx) {
     if (parsed?.cmd === 'start') {
       await kv.delete(dmStateKey(user.id));
       await kv.delete(dmCostPromptKey(user.id));
-      await kv.delete(dmPhotoPromptKey(user.id));
       if (parsed.args.startsWith('admin_')) {
         const targetChatId = Number(parsed.args.slice('admin_'.length));
         if (Number.isFinite(targetChatId)) {
@@ -116,7 +113,6 @@ export default async function (message, _ctx) {
     if (parsed?.cmd === 'admin') {
       await kv.delete(dmStateKey(user.id));
       await kv.delete(dmCostPromptKey(user.id));
-      await kv.delete(dmPhotoPromptKey(user.id));
       await openGroupPickerInDm(user.id);
       return;
     }
@@ -128,23 +124,6 @@ export default async function (message, _ctx) {
         parse_mode: 'HTML',
       });
       return;
-    }
-
-    const photoState = await kv.get(dmPhotoPromptKey(user.id));
-    if (photoState) {
-      if (message.text?.trim() === '/cancel') {
-        await kv.delete(dmPhotoPromptKey(user.id));
-        await api.sendMessage({
-          chat_id: chat.id,
-          reply_to_message_id: message.message_id,
-          text: t('en', 'cancelled'),
-        });
-        return;
-      }
-      if (Array.isArray(message.photo) && message.photo.length > 0) {
-        await handleProofPhotoInput(message, photoState);
-        return;
-      }
     }
 
     const costState = await kv.get(dmCostPromptKey(user.id));
@@ -197,7 +176,7 @@ export default async function (message, _ctx) {
     await upsertDiscoveredResident(group.id, user);
   }
 
-  // Check active group reply prompts (photo proof / purchase cost)
+  // Check active group reply prompts (purchase cost)
   if (user && !user.is_bot) {
     const promptState = await kv.get(groupPromptKey(chat.id, user.id));
     if (promptState) {
@@ -208,10 +187,6 @@ export default async function (message, _ctx) {
           reply_to_message_id: message.message_id,
           text: t(group.lang, 'cancelled'),
         });
-        return;
-      }
-      if (promptState.type === 'proof_photo' && Array.isArray(message.photo) && message.photo.length > 0) {
-        await handleProofPhotoInput(message, promptState);
         return;
       }
       if (promptState.type === 'purchase_cost' && (message.text || message.caption || message.photo)) {

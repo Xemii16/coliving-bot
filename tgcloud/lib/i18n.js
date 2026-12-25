@@ -36,8 +36,6 @@ export const STRINGS = {
     cadence_every_n_days: 'Every {days} days',
 
     verify_trust_admin: 'Trust + Admin Check-off',
-    verify_photo_required: 'Photo Proof Required',
-    verify_admin_approve: 'Admin Approval',
 
     status_active: 'Active',
     status_paused: 'Paused',
@@ -90,7 +88,6 @@ export const STRINGS = {
     schedule_purchases_header: '🛒 <b>Purchases for this cycle:</b>',
     schedule_special_badge: '✨ Special',
     schedule_done_by_admin: 'checked off by admin',
-    schedule_pending_review: 'awaiting review',
     schedule_redo: 'needs redo',
     schedule_no_active: 'No active cleaning schedule yet. An admin can generate one from /admin.',
     schedule_no_residents: 'No active residents in the roster yet. Add people or tap Join Roster.',
@@ -101,9 +98,6 @@ export const STRINGS = {
     btn_swap: '🔄 Swap',
     btn_admin_checkoff: '👑 Admin Check-off',
     btn_mark_done: '✅ Mark Done',
-    btn_attach_photo: '📸 Photo',
-    btn_approve: '👍 Approve',
-    btn_redo: '🔄 Redo',
     btn_accept_swap: '✅ Accept Swap',
     btn_decline_swap: '❌ Decline',
 
@@ -113,7 +107,6 @@ export const STRINGS = {
     my_cleaning_header: '🧹 <b>Cleaning:</b>',
     my_purchases_header: '🛒 <b>Purchases:</b>',
     task_marked_done: '✅ Marked <b>{section}</b> as done!',
-    task_marked_review: '🕒 Submitted <b>{section}</b> for admin approval.',
     task_marked_done_admin: '✅ Marked <b>{section}</b> done (by admin).',
     task_marked_redo: '🔄 Marked <b>{section}</b> as needs redo.',
     task_marked_pending: '⬜ Reset <b>{section}</b> to pending.',
@@ -121,7 +114,6 @@ export const STRINGS = {
     dm_sent_my: '📋 Sent your tasks to DM!',
     dm_sent_checkoff: '👑 Check-off menu sent to DM!',
     dm_sent_swap: '🔄 Swap menu sent to DM!',
-    dm_sent_photo: '📸 Check your DM to send the photo proof.',
     dm_sent_buyer_picker: '👤 Resident list sent to DM!',
     dm_start_required_alert: 'Start a private chat with @{bot} first so I can message you privately without spamming the group.',
     dm_open_bot_prompt: '💬 Open the bot in DM to continue:',
@@ -130,14 +122,7 @@ export const STRINGS = {
     swap_request_dm_header:
       '🔄 <b>Duty Swap Request — {title}</b>\n' +
       '{from} wants to swap <b>{section}</b> with you{targetSection}.',
-    photo_prompt_dm: '📸 <b>{title}</b>\nSend a photo proof for <b>{section}</b> here, or send /cancel.',
-    photo_required_prompt_dm: '📸 <b>{title}</b>\nPhoto proof is required for <b>{section}</b>. Send the photo here, or /cancel.',
     task_not_found: 'Task not found.',
-    photo_prompt: '📸 Please reply to this message with a photo proof for <b>{section}</b>.',
-    photo_required_prompt: '📸 Photo proof is required. Please reply to this message with a photo of <b>{section}</b>.',
-    photo_saved_done: '✅ Photo received! <b>{section}</b> is marked as done.',
-    photo_saved_review: '🕒 Photo received! <b>{section}</b> sent for admin review.',
-    review_request_msg: '🕒 {name} finished <b>{section}</b> and is waiting for approval.',
     admin_checkoff_title: '👑 <b>Admin Check-off — Cycle #{num}</b>\nTap a task to cycle: ⬜ Pending → ✅ Done → 🔄 Redo',
     admin_checkoff_empty: 'No assignments in the current cycle.',
     no_active_cycle: 'There is no active cleaning cycle right now.',
@@ -238,7 +223,7 @@ export const STRINGS = {
     adm_btn_cadence: '📅 Schedule & Cadence',
     adm_btn_specials: '✨ Special Cleanings',
     adm_btn_purchases: '🛒 Purchases & Fund',
-    adm_btn_verify: '✅ Check-off & Verify',
+    adm_btn_verify: '✅ Check-off & Stats',
     adm_btn_lang: '🌐 Language: EN',
     adm_btn_preview: '👀 Preview Next',
     adm_btn_generate: '🚀 Generate & Post',
@@ -379,13 +364,10 @@ export const STRINGS = {
     adm_pur_pending_title: '📋 <b>Pending Purchases &amp; Unpaid Reimbursements</b>',
     adm_pur_pending_empty: 'Nothing pending or unpaid! ✨',
 
-    // Admin: Verify & Check-off
+    // Admin: Check-off & Stats
     adm_ver_title:
-      '✅ <b>Verification &amp; Check-off</b>\n\n' +
-      'Mode: <b>{mode}</b>\n\n' +
-      '• <b>Trust + Admin Check-off</b>: residents tap Done; admins can also check off anyone who forgot.\n' +
-      '• <b>Photo Proof Required</b>: photo required to mark Done.\n' +
-      '• <b>Admin Approval</b>: tasks wait for admin Approve/Redo.',
+      '✅ <b>Check-off &amp; Stats</b>\n\n' +
+      'Residents mark their own sections Done (trust mode). Admins can also check off any task directly if someone forgot to tap Done, or mark it as needs redo.',
     adm_ver_checkoff_now: '👑 Check-off Current Cycle',
     adm_ver_stats: '📊 View Stats',
   },
@@ -427,8 +409,6 @@ export const STRINGS = {
     cadence_every_n_days: 'Кожні {days} дн.',
 
     verify_trust_admin: 'Довіра + відмітка адміна',
-    verify_photo_required: 'Обовʼязкове фото',
-    verify_admin_approve: 'Підтвердження адміном',
 
     status_active: 'Активний',
     status_paused: 'На паузі',
@@ -481,7 +461,6 @@ export const STRINGS = {
     schedule_purchases_header: '🛒 <b>Покупки на цей цикл:</b>',
     schedule_special_badge: '✨ Спец',
     schedule_done_by_admin: 'відмітив адмін',
-    schedule_pending_review: 'очікує перевірки',
     schedule_redo: 'потрібно доробити',
     schedule_no_active: 'Активного графіка ще немає. Адмін може згенерувати його через /admin.',
     schedule_no_residents: 'У списку немає активних мешканців. Додайте людей або натисніть Приєднатися.',
@@ -492,9 +471,6 @@ export const STRINGS = {
     btn_swap: '🔄 Обмін',
     btn_admin_checkoff: '👑 Відмітка адміна',
     btn_mark_done: '✅ Виконано',
-    btn_attach_photo: '📸 Фото',
-    btn_approve: '👍 Підтвердити',
-    btn_redo: '🔄 Доробити',
     btn_accept_swap: '✅ Прийняти',
     btn_decline_swap: '❌ Відхилити',
 
@@ -504,7 +480,6 @@ export const STRINGS = {
     my_cleaning_header: '🧹 <b>Прибирання:</b>',
     my_purchases_header: '🛒 <b>Покупки:</b>',
     task_marked_done: '✅ Позначено <b>{section}</b> як виконане!',
-    task_marked_review: '🕒 <b>{section}</b> надіслано на перевірку адміну.',
     task_marked_done_admin: '✅ Адмін позначив <b>{section}</b> як виконане.',
     task_marked_redo: '🔄 <b>{section}</b> позначено як «потрібно доробити».',
     task_marked_pending: '⬜ <b>{section}</b> повернуто в очікування.',
@@ -512,7 +487,6 @@ export const STRINGS = {
     dm_sent_my: '📋 Ваші завдання надіслано в особисті!',
     dm_sent_checkoff: '👑 Меню відмітки надіслано в особисті!',
     dm_sent_swap: '🔄 Меню обміну надіслано в особисті!',
-    dm_sent_photo: '📸 Перевірте особисті, щоб надіслати фото.',
     dm_sent_buyer_picker: '👤 Список мешканців надіслано в особисті!',
     dm_start_required_alert: 'Спочатку запустіть особистий чат із @{bot}, щоб бот надсилав меню приватно без спаму в групі.',
     dm_open_bot_prompt: '💬 Відкрийте бота в особистих, щоб продовжити:',
@@ -521,14 +495,7 @@ export const STRINGS = {
     swap_request_dm_header:
       '🔄 <b>Запит на обмін — {title}</b>\n' +
       '{from} пропонує обміняти <b>{section}</b> з вами{targetSection}.',
-    photo_prompt_dm: '📸 <b>{title}</b>\nНадішліть сюди фото-підтвердження для <b>{section}</b> або /cancel.',
-    photo_required_prompt_dm: '📸 <b>{title}</b>\nДля <b>{section}</b> потрібне фото-підтвердження. Надішліть його сюди або /cancel.',
     task_not_found: 'Завдання не знайдено.',
-    photo_prompt: '📸 Будь ласка, дайте відповідь на це повідомлення фото для <b>{section}</b>.',
-    photo_required_prompt: '📸 Потрібне фото-підтвердження. Дайте відповідь на це повідомлення фото зони <b>{section}</b>.',
-    photo_saved_done: '✅ Фото отримано! <b>{section}</b> позначено як виконане.',
-    photo_saved_review: '🕒 Фото отримано! <b>{section}</b> надіслано на перевірку.',
-    review_request_msg: '🕒 {name} завершив(ла) <b>{section}</b> та чекає підтвердження.',
     admin_checkoff_title: '👑 <b>Відмітка адміна — Цикл #{num}</b>\nНатискайте для перемикання: ⬜ Очікує → ✅ Виконано → 🔄 Доробити',
     admin_checkoff_empty: 'У поточному циклі немає призначень.',
     no_active_cycle: 'Зараз немає активного циклу прибирання.',
@@ -629,7 +596,7 @@ export const STRINGS = {
     adm_btn_cadence: '📅 Розклад і частота',
     adm_btn_specials: '✨ Спецприбирання',
     adm_btn_purchases: '🛒 Покупки й каса',
-    adm_btn_verify: '✅ Перевірка й відмітки',
+    adm_btn_verify: '✅ Відмітки й статистика',
     adm_btn_lang: '🌐 Мова: UK',
     adm_btn_preview: '👀 Переглянути',
     adm_btn_generate: '🚀 Згенерувати',
@@ -770,13 +737,10 @@ export const STRINGS = {
     adm_pur_pending_title: '📋 <b>Очікувані покупки та компенсації</b>',
     adm_pur_pending_empty: 'Немає очікуваних покупок чи неоплачених компенсацій! ✨',
 
-    // Admin: Verify & Check-off
+    // Admin: Check-off & Stats
     adm_ver_title:
-      '✅ <b>Перевірка та відмітки</b>\n\n' +
-      'Режим: <b>{mode}</b>\n\n' +
-      '• <b>Довіра + відмітка адміна</b>: мешканці тиснуть «Виконано»; адмін також може відмітити, якщо хтось забув.\n' +
-      '• <b>Обовʼязкове фото</b>: потрібне фото для завершення.\n' +
-      '• <b>Підтвердження адміном</b>: чекає схвалення адміна.',
+      '✅ <b>Відмітки та статистика</b>\n\n' +
+      'Мешканці самі відмічають свої секції як виконані (режим довіри). Адміни також можуть відмітити будь-яке завдання вручну, якщо хтось забув натиснути кнопку, або повернути на доопрацювання.',
     adm_ver_checkoff_now: '👑 Відмітити поточний цикл',
     adm_ver_stats: '📊 Статистика',
   },
