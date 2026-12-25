@@ -384,3 +384,156 @@ test('smart reminders respect quiet hours, send DM-first stages, skip earlier st
   await schedulerTick({ nowSec: sun09 + 900 }, {});
   assert.equal(getApiCalls('sendMessage').filter((m) => m.params.chat_id === -2003).length, groupCountAfterPost + 2);
 });
+
+test('1-way cover swap lets target take extra pending task alongside their own', async () => {
+  resetMockState({
+    apiHandler: (method, params) => {
+      if (method === 'getChatMember') return { status: params.user_id === 1 ? 'creator' : 'member' };
+    },
+  });
+
+  const group = await ensureGroup({ id: -2030, title: 'Cover House' });
+  const alice = await enrollResident(group.id, { id: 1, first_name: 'Alice' });
+  const bob = await enrollResident(group.id, { id: 2, first_name: 'Bob' });
+  await createSection(group.id, { name: 'Kitchen' });
+  await createSection(group.id, { name: 'Bathroom' });
+
+  const { cycle, assignments } = await generateAndPostSchedule(group.id);
+  const aliceAsgn = assignments.find((a) => a.residentId === alice.id);
+  const bobAsgn = assignments.find((a) => a.residentId === bob.id);
+
+  // Alice taps Swap -> picker shows Bob with g:sp (since Bob has a pending task)
+  await handleGroupCallback(
+    { id: 'cv1', from: { id: 1, first_name: 'Alice' }, message: { chat: { id: -2030, type: 'supergroup' }, message_id: cycle.messageId } },
+    ['g', 'sw', String(cycle.id)],
+  );
+  const pickerMsg = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 1).at(-1);
+  assert.equal(
+    pickerMsg.params.reply_markup.inline_keyboard[0][0].callback_data,
+    `g:sp:${aliceAsgn.id}:${bob.id}`,
+  );
+
+  // Alice selects Bob (g:sp) -> sees Trade (g:st:...:t) and Cover (g:st:...:c) buttons
+  await handleGroupCallback(
+    { id: 'cv2', from: { id: 1, first_name: 'Alice' }, message: { chat: { id: 1, type: 'private' }, message_id: 500 } },
+    ['g', 'sp', String(aliceAsgn.id), String(bob.id)],
+  );
+  const modeMsg = getApiCalls('editMessageText').filter((c) => c.params.chat_id === 1).at(-1);
+  const modeCbs = modeMsg.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.deepEqual(modeCbs, [
+    `g:st:${aliceAsgn.id}:${bob.id}:t`,
+    `g:st:${aliceAsgn.id}:${bob.id}:c`,
+  ]);
+
+  // Alice chooses Cover (g:st:...:c) -> Bob receives cover DM
+  await handleGroupCallback(
+    { id: 'cv3', from: { id: 1, first_name: 'Alice' }, message: { chat: { id: 1, type: 'private' }, message_id: 500 } },
+    ['g', 'st', String(aliceAsgn.id), String(bob.id), 'c'],
+  );
+  const bobSwapDm = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 2).at(-1);
+  assert.ok(bobSwapDm.params.text.includes('extra task'));
+  const acceptCb = bobSwapDm.params.reply_markup.inline_keyboard[0][0].callback_data;
+
+  // Bob accepts cover -> Bob owns BOTH pending assignments, Alice has 0 pending
+  await handleGroupCallback(
+    { id: 'cv4', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: 2, type: 'private' }, message_id: 501 } },
+    acceptCb.split(':'),
+  );
+  const after = await listCycleAssignments(cycle.id);
+  assert.equal(after.find((a) => a.id === aliceAsgn.id).residentId, bob.id);
+  assert.equal(after.find((a) => a.id === bobAsgn.id).residentId, bob.id);
+  assert.equal(after.filter((a) => a.residentId === alice.id && !a.isRest).length, 0);
+
+  // Acceptance message explicitly confirms cover, and group schedule shows Bob twice
+  const acceptEdit = getApiCalls('editMessageText').filter((c) => c.params.chat_id === 2).at(-1);
+  assert.ok(acceptEdit.params.text.includes('Cover accepted'));
+  const schedEdit = getApiCalls('editMessageText').filter((c) => c.params.chat_id === -2030).at(-1);
+  const bobMentions = (schedEdit.params.text.match(/tg:\/\/user\?id=2/g) || []).length;
+  assert.equal(bobMentions, 2);
+});
+
+test('cover swap handles target already done before request and done between request and accept', async () => {
+  resetMockState({
+    apiHandler: (method, params) => {
+      if (method === 'getChatMember') return { status: params.user_id === 1 ? 'creator' : 'member' };
+    },
+  });
+
+  // Case A: target marks done BEFORE requester opens Swap picker
+  const groupA = await ensureGroup({ id: -2031, title: 'Done Before House' });
+  const aliceA = await enrollResident(groupA.id, { id: 1, first_name: 'Alice' });
+  const bobA = await enrollResident(groupA.id, { id: 2, first_name: 'Bob' });
+  await createSection(groupA.id, { name: 'Kitchen' });
+  await createSection(groupA.id, { name: 'Hall' });
+
+  const { cycle: cycleA, assignments: asgnsA } = await generateAndPostSchedule(groupA.id);
+  const aliceAsgnA = asgnsA.find((a) => a.residentId === aliceA.id);
+  const bobAsgnA = asgnsA.find((a) => a.residentId === bobA.id);
+
+  await handleGroupCallback(
+    { id: 'da1', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: 2, type: 'private' }, message_id: 600 } },
+    ['g', 'dn', String(bobAsgnA.id)],
+  );
+
+  await handleGroupCallback(
+    { id: 'da2', from: { id: 1, first_name: 'Alice' }, message: { chat: { id: -2031, type: 'supergroup' }, message_id: cycleA.messageId } },
+    ['g', 'sw', String(cycleA.id)],
+  );
+  const pickerA = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 1).at(-1);
+  assert.ok(pickerA.params.reply_markup.inline_keyboard[0][0].text.includes('(cover)'));
+  assert.equal(
+    pickerA.params.reply_markup.inline_keyboard[0][0].callback_data,
+    `g:st:${aliceAsgnA.id}:${bobA.id}:c`,
+  );
+
+  await handleGroupCallback(
+    { id: 'da3', from: { id: 1, first_name: 'Alice' }, message: { chat: { id: 1, type: 'private' }, message_id: 601 } },
+    ['g', 'st', String(aliceAsgnA.id), String(bobA.id), 'c'],
+  );
+  const bobDmA = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 2).at(-1);
+  await handleGroupCallback(
+    { id: 'da4', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: 2, type: 'private' }, message_id: 602 } },
+    bobDmA.params.reply_markup.inline_keyboard[0][0].callback_data.split(':'),
+  );
+  assert.equal((await getAssignmentById(aliceAsgnA.id)).residentId, bobA.id);
+  assert.equal((await getAssignmentById(bobAsgnA.id)).residentId, bobA.id);
+  assert.equal((await getAssignmentById(bobAsgnA.id)).status, 'done');
+  const schedEditA = getApiCalls('editMessageText').filter((c) => c.params.chat_id === -2031).at(-1);
+  assert.equal((schedEditA.params.text.match(/tg:\/\/user\?id=2/g) || []).length, 2);
+
+  // Case B: requester asks for 1-for-1 trade, target marks their task done BEFORE accepting
+  const groupB = await ensureGroup({ id: -2032, title: 'Done Mid Swap House' });
+  const aliceB = await enrollResident(groupB.id, { id: 1, first_name: 'Alice' });
+  const bobB = await enrollResident(groupB.id, { id: 2, first_name: 'Bob' });
+  await createSection(groupB.id, { name: 'Kitchen' });
+  await createSection(groupB.id, { name: 'Bath' });
+
+  const { assignments: asgnsB } = await generateAndPostSchedule(groupB.id);
+  const aliceAsgnB = asgnsB.find((a) => a.residentId === aliceB.id);
+  const bobAsgnB = asgnsB.find((a) => a.residentId === bobB.id);
+
+  await handleGroupCallback(
+    { id: 'db1', from: { id: 1, first_name: 'Alice' }, message: { chat: { id: 1, type: 'private' }, message_id: 700 } },
+    ['g', 'st', String(aliceAsgnB.id), String(bobB.id), 't'],
+  );
+  const bobDmB = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 2).at(-1);
+
+  // Bob marks his own task done BEFORE accepting the trade request
+  await handleGroupCallback(
+    { id: 'db2', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: 2, type: 'private' }, message_id: 701 } },
+    ['g', 'dn', String(bobAsgnB.id)],
+  );
+
+  // Bob accepts the pending trade request -> Bob keeps his done task AND receives Alice's pending task
+  await handleGroupCallback(
+    { id: 'db3', from: { id: 2, first_name: 'Bob' }, message: { chat: { id: 2, type: 'private' }, message_id: 702 } },
+    bobDmB.params.reply_markup.inline_keyboard[0][0].callback_data.split(':'),
+  );
+  assert.equal((await getAssignmentById(aliceAsgnB.id)).residentId, bobB.id);
+  assert.equal((await getAssignmentById(bobAsgnB.id)).residentId, bobB.id);
+  assert.equal((await getAssignmentById(bobAsgnB.id)).status, 'done');
+  const acceptEditB = getApiCalls('editMessageText').filter((c) => c.params.chat_id === 2).at(-1);
+  assert.ok(acceptEditB.params.text.includes('Cover accepted'));
+  const schedEditB = getApiCalls('editMessageText').filter((c) => c.params.chat_id === -2032).at(-1);
+  assert.equal((schedEditB.params.text.match(/tg:\/\/user\?id=2/g) || []).length, 2);
+});

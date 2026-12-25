@@ -277,7 +277,7 @@ export async function handleGroupCallback(cb, parts) {
     return;
   }
 
-  if (action === 'st') {
+  if (action === 'sp') {
     const fromAsgnId = Number(parts[2]);
     const toResId = Number(parts[3]);
     const fromAsgn = await getAssignmentById(fromAsgnId);
@@ -287,6 +287,9 @@ export async function handleGroupCallback(cb, parts) {
     if (fromRes?.tgUserId !== user.id) {
       return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
     }
+    if (fromAsgn.status === 'done') {
+      return safeAnswerCallback(cb.id, t(group.lang, 'swap_already_done'), true);
+    }
     const toRes = await getResidentById(toResId);
     if (!toRes) return safeAnswerCallback(cb.id, 'Resident not found', true);
 
@@ -295,80 +298,66 @@ export async function handleGroupCallback(cb, parts) {
       (a) => !a.isRest && a.status !== 'done' && a.residentId === toResId,
     );
 
-    // Reuse an existing identical pending swap instead of creating a duplicate
-    let swap = await db
-      .select()
-      .from(swapRequests)
-      .where(
-        and(
-          eq(swapRequests.cycleId, fromAsgn.cycleId),
-          eq(swapRequests.fromAssignmentId, fromAsgn.id),
-          eq(swapRequests.toResidentId, toRes.id),
-          eq(swapRequests.status, 'pending'),
-        ),
-      )
-      .get();
-
-    if (!swap) {
-      swap = await createSwapRequest({
-        groupId: group.id,
-        cycleId: fromAsgn.cycleId,
-        fromAssignmentId: fromAsgn.id,
-        toAssignmentId: targetAsgn?.id ?? null,
-        fromResidentId: fromRes.id,
-        toResidentId: toRes.id,
-      });
+    if (!targetAsgn) {
+      await safeAnswerCallback(cb.id);
+      await sendSwapRequest({ cb, chatId, group, fromAsgn, fromRes, toRes, targetAsgn: null });
+      return;
     }
-
-    const targetPart = targetAsgn
-      ? t(group.lang, 'swap_target_section_part', { targetSection: escHtml(formatAssignmentTitle(targetAsgn)) })
-      : t(group.lang, 'swap_cover_part');
-
-    const swapButtons = {
-      inline_keyboard: [[
-        { text: t(group.lang, 'btn_accept_swap'), callback_data: `g:sa:${swap.id}` },
-        { text: t(group.lang, 'btn_decline_swap'), callback_data: `g:sd:${swap.id}` },
-      ]],
-    };
 
     await safeAnswerCallback(cb.id);
+    const modeText = t(group.lang, 'swap_pick_mode', {
+      section: escHtml(formatAssignmentTitle(fromAsgn)),
+      to: mentionResident(toRes),
+    });
+    const modeMarkup = {
+      inline_keyboard: [
+        [
+          {
+            text: t(group.lang, 'btn_swap_trade', {
+              targetSection: formatAssignmentTitle(targetAsgn).slice(0, 32),
+            }).slice(0, 60),
+            callback_data: `g:st:${fromAsgn.id}:${toRes.id}:t`,
+          },
+        ],
+        [
+          {
+            text: t(group.lang, 'btn_swap_cover'),
+            callback_data: `g:st:${fromAsgn.id}:${toRes.id}:c`,
+          },
+        ],
+      ],
+    };
+    await sendOrEditMessage(chatId, cb.message?.message_id, modeText, { reply_markup: modeMarkup });
+    return;
+  }
 
-    // Try sending swap request privately to target's DM first
-    let sent = null;
-    if (toRes.tgUserId) {
-      const dmText = t(group.lang, 'swap_request_dm_header', {
-        title: escHtml(group.title),
-        from: mentionResident(fromRes),
-        section: escHtml(formatAssignmentTitle(fromAsgn)),
-        targetSection: targetPart,
-      });
-      const dmRes = await trySendDm(toRes.tgUserId, dmText, { reply_markup: swapButtons });
-      if (dmRes.ok) {
-        sent = dmRes.message;
-      }
+  if (action === 'st') {
+    const fromAsgnId = Number(parts[2]);
+    const toResId = Number(parts[3]);
+    const mode = parts[4] || 't';
+    const fromAsgn = await getAssignmentById(fromAsgnId);
+    if (!fromAsgn) return safeAnswerCallback(cb.id, 'Task not found', true);
+    const group = await getGroupById(fromAsgn.groupId);
+    const fromRes = await getResidentById(fromAsgn.residentId);
+    if (fromRes?.tgUserId !== user.id) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
     }
+    if (fromAsgn.status === 'done') {
+      return safeAnswerCallback(cb.id, t(group.lang, 'swap_already_done'), true);
+    }
+    const toRes = await getResidentById(toResId);
+    if (!toRes) return safeAnswerCallback(cb.id, 'Resident not found', true);
 
-    // Fallback to group only if target has no Telegram ID or hasn't started bot DM
-    if (!sent) {
-      const groupText = t(group.lang, 'swap_request_msg', {
-        from: mentionResident(fromRes),
-        section: escHtml(formatAssignmentTitle(fromAsgn)),
-        to: mentionResident(toRes),
-        targetSection: targetPart,
-      });
-      sent = await sendGroupMessageWithMigration(group, groupText, { reply_markup: swapButtons });
-    }
+    const cycleAssignmentsList = await listCycleAssignments(fromAsgn.cycleId);
+    const targetAsgn =
+      mode === 'c'
+        ? null
+        : cycleAssignmentsList.find(
+            (a) => !a.isRest && a.status !== 'done' && a.residentId === toResId,
+          ) || null;
 
-    if (sent?.message_id) {
-      await updateSwapRequest(swap.id, { messageId: sent.message_id });
-    }
-    if (cb.message?.message_id) {
-      await sendOrEditMessage(
-        chatId,
-        cb.message.message_id,
-        t(group.lang, 'swap_sent_to_target', { to: mentionResident(toRes) }),
-      );
-    }
+    await safeAnswerCallback(cb.id);
+    await sendSwapRequest({ cb, chatId, group, fromAsgn, fromRes, toRes, targetAsgn });
     return;
   }
 
@@ -412,6 +401,17 @@ export async function handleGroupCallback(cb, parts) {
       return;
     }
 
+    // Re-verify the source assignment is still pending and owned by requester
+    const fromAsgn = await getAssignmentById(swap.fromAssignmentId);
+    if (!fromAsgn || fromAsgn.status === 'done' || fromAsgn.residentId !== swap.fromResidentId) {
+      await db
+        .update(swapRequests)
+        .set({ status: 'cancelled' })
+        .where(and(eq(swapRequests.id, swap.id), eq(swapRequests.status, 'pending')))
+        .run();
+      return safeAnswerCallback(cb.id, t(group.lang, 'swap_already_resolved'), true);
+    }
+
     // Atomically claim the swap so double-accepts can never run twice
     const accRes = await db
       .update(swapRequests)
@@ -422,15 +422,20 @@ export async function handleGroupCallback(cb, parts) {
       return safeAnswerCallback(cb.id, t(group.lang, 'swap_already_resolved'), true);
     }
 
-    // Accept swap
-    const fromAsgn = await getAssignmentById(swap.fromAssignmentId);
-    if (fromAsgn) {
-      await updateAssignment(fromAsgn.id, { residentId: swap.toResidentId });
-    }
+    // Accept swap or cover
+    await updateAssignment(fromAsgn.id, { residentId: swap.toResidentId });
+
+    let tradedToAsgn = null;
     if (swap.toAssignmentId) {
       const toAsgn = await getAssignmentById(swap.toAssignmentId);
-      if (toAsgn) {
+      if (
+        toAsgn &&
+        !toAsgn.isRest &&
+        toAsgn.status !== 'done' &&
+        toAsgn.residentId === swap.toResidentId
+      ) {
         await updateAssignment(toAsgn.id, { residentId: swap.fromResidentId });
+        tradedToAsgn = toAsgn;
       }
     } else {
       // Target might have had a Rest record in this cycle — swap Rest to requester
@@ -446,9 +451,9 @@ export async function handleGroupCallback(cb, parts) {
       eq(swapRequests.fromAssignmentId, swap.fromAssignmentId),
       eq(swapRequests.toAssignmentId, swap.fromAssignmentId),
     ];
-    if (swap.toAssignmentId) {
-      cancelConds.push(eq(swapRequests.fromAssignmentId, swap.toAssignmentId));
-      cancelConds.push(eq(swapRequests.toAssignmentId, swap.toAssignmentId));
+    if (tradedToAsgn) {
+      cancelConds.push(eq(swapRequests.fromAssignmentId, tradedToAsgn.id));
+      cancelConds.push(eq(swapRequests.toAssignmentId, tradedToAsgn.id));
     }
     await db
       .update(swapRequests)
@@ -464,10 +469,18 @@ export async function handleGroupCallback(cb, parts) {
       .run();
 
     await safeAnswerCallback(cb.id);
-    const accText = t(group.lang, 'swap_accepted_msg', {
-      from: mentionResident(fromRes),
-      to: mentionResident(toRes),
-    });
+    const accText = tradedToAsgn
+      ? t(group.lang, 'swap_accepted_trade_msg', {
+          from: mentionResident(fromRes),
+          to: mentionResident(toRes),
+          fromSection: escHtml(formatAssignmentTitle(fromAsgn)),
+          toSection: escHtml(formatAssignmentTitle(tradedToAsgn)),
+        })
+      : t(group.lang, 'swap_accepted_cover_msg', {
+          from: mentionResident(fromRes),
+          to: mentionResident(toRes),
+          fromSection: escHtml(formatAssignmentTitle(fromAsgn)),
+        });
     await sendOrEditMessage(chatId, cb.message?.message_id, accText);
     if (cb.message?.chat?.type === 'private' && fromRes?.tgUserId) {
       await trySendDm(fromRes.tgUserId, accText);
@@ -521,6 +534,84 @@ export async function buildAdminCheckoffMessage(group, cycle) {
   };
 }
 
+async function sendSwapRequest({ cb, chatId, group, fromAsgn, fromRes, toRes, targetAsgn }) {
+  // Reuse an existing identical pending swap instead of creating a duplicate
+  let swap = await db
+    .select()
+    .from(swapRequests)
+    .where(
+      and(
+        eq(swapRequests.cycleId, fromAsgn.cycleId),
+        eq(swapRequests.fromAssignmentId, fromAsgn.id),
+        eq(swapRequests.toResidentId, toRes.id),
+        eq(swapRequests.status, 'pending'),
+      ),
+    )
+    .get();
+
+  const desiredToAsgnId = targetAsgn?.id ?? null;
+  if (!swap) {
+    swap = await createSwapRequest({
+      groupId: group.id,
+      cycleId: fromAsgn.cycleId,
+      fromAssignmentId: fromAsgn.id,
+      toAssignmentId: desiredToAsgnId,
+      fromResidentId: fromRes.id,
+      toResidentId: toRes.id,
+    });
+  } else if ((swap.toAssignmentId ?? null) !== desiredToAsgnId) {
+    swap = await updateSwapRequest(swap.id, { toAssignmentId: desiredToAsgnId });
+  }
+
+  const targetPart = targetAsgn
+    ? t(group.lang, 'swap_target_section_part', { targetSection: escHtml(formatAssignmentTitle(targetAsgn)) })
+    : t(group.lang, 'swap_cover_part');
+
+  const swapButtons = {
+    inline_keyboard: [[
+      { text: t(group.lang, 'btn_accept_swap'), callback_data: `g:sa:${swap.id}` },
+      { text: t(group.lang, 'btn_decline_swap'), callback_data: `g:sd:${swap.id}` },
+    ]],
+  };
+
+  // Try sending swap request privately to target's DM first
+  let sent = null;
+  if (toRes.tgUserId) {
+    const dmText = t(group.lang, 'swap_request_dm_header', {
+      title: escHtml(group.title),
+      from: mentionResident(fromRes),
+      section: escHtml(formatAssignmentTitle(fromAsgn)),
+      targetSection: targetPart,
+    });
+    const dmRes = await trySendDm(toRes.tgUserId, dmText, { reply_markup: swapButtons });
+    if (dmRes.ok) {
+      sent = dmRes.message;
+    }
+  }
+
+  // Fallback to group only if target has no Telegram ID or hasn't started bot DM
+  if (!sent) {
+    const groupText = t(group.lang, 'swap_request_msg', {
+      from: mentionResident(fromRes),
+      section: escHtml(formatAssignmentTitle(fromAsgn)),
+      to: mentionResident(toRes),
+      targetSection: targetPart,
+    });
+    sent = await sendGroupMessageWithMigration(group, groupText, { reply_markup: swapButtons });
+  }
+
+  if (sent?.message_id) {
+    await updateSwapRequest(swap.id, { messageId: sent.message_id });
+  }
+  if (cb.message?.message_id) {
+    await sendOrEditMessage(
+      chatId,
+      cb.message.message_id,
+      t(group.lang, 'swap_sent_to_target', { to: mentionResident(toRes) }),
+    );
+  }
+}
+
 async function buildSwapTargetPicker(group, cycle, fromAsgn) {
   const lang = group.lang || 'en';
   const activeRes = await listActiveResidents(group.id);
@@ -530,9 +621,13 @@ async function buildSwapTargetPicker(group, cycle, fromAsgn) {
   }
   const cycleAsgns = await listCycleAssignments(cycle.id);
   const keyboard = others.map((r) => {
-    const targetTask = cycleAsgns.find((a) => !a.isRest && a.residentId === r.id);
-    const suffix = targetTask ? ` (${formatAssignmentTitle(targetTask)})` : '';
-    return [{ text: `${formatResidentLabel(r)}${suffix}`.slice(0, 60), callback_data: `g:st:${fromAsgn.id}:${r.id}` }];
+    const targetTask = cycleAsgns.find((a) => !a.isRest && a.status !== 'done' && a.residentId === r.id);
+    if (targetTask) {
+      const label = `${formatResidentLabel(r)} (${formatAssignmentTitle(targetTask)})`.slice(0, 60);
+      return [{ text: label, callback_data: `g:sp:${fromAsgn.id}:${r.id}` }];
+    }
+    const label = `${formatResidentLabel(r)} (${t(lang, 'swap_cover_suffix')})`.slice(0, 60);
+    return [{ text: label, callback_data: `g:st:${fromAsgn.id}:${r.id}:c` }];
   });
   return {
     text: t(lang, 'swap_pick_to', { section: escHtml(formatAssignmentTitle(fromAsgn)) }),

@@ -136,8 +136,17 @@ export const STRINGS = {
       '🔄 <b>Duty Swap Request</b>\n' +
       '{from} wants to swap <b>{section}</b> with {to}{targetSection}.',
     swap_target_section_part: ' (their task: <b>{targetSection}</b>)',
-    swap_cover_part: ' (ask to cover)',
+    swap_cover_part: ' (ask to cover as an extra task)',
+    swap_cover_suffix: 'cover',
+    swap_pick_mode: '🔄 How do you want to exchange <b>{section}</b> with {to}?',
+    btn_swap_trade: '🔄 Trade with {targetSection}',
+    btn_swap_cover: '🤝 Give task (ask to cover)',
+    swap_already_done: 'This task is already marked done and cannot be swapped.',
     swap_accepted_msg: '✅ Swap accepted! {from} and {to} swapped duties.',
+    swap_accepted_trade_msg:
+      '✅ Swap accepted!\n• {to} now has: <b>{fromSection}</b>\n• {from} now has: <b>{toSection}</b>',
+    swap_accepted_cover_msg:
+      '✅ Cover accepted! {to} took over <b>{fromSection}</b> from {from}.',
     swap_declined_msg: '❌ Swap declined by {to}.',
     swap_only_target: 'Only {to} (or an admin) can respond to this swap request.',
     swap_already_resolved: 'This swap request is already resolved.',
@@ -528,8 +537,17 @@ export const STRINGS = {
       '🔄 <b>Запит на обмін чергуванням</b>\n' +
       '{from} пропонує обміняти <b>{section}</b> з {to}{targetSection}.',
     swap_target_section_part: ' (завдання: <b>{targetSection}</b>)',
-    swap_cover_part: ' (попросити підмінити)',
+    swap_cover_part: ' (передати як додаткове завдання)',
+    swap_cover_suffix: 'підміна',
+    swap_pick_mode: '🔄 Як ви хочете передати <b>{section}</b> для {to}?',
+    btn_swap_trade: '🔄 Обміняти на {targetSection}',
+    btn_swap_cover: '🤝 Передати (попросити підмінити)',
+    swap_already_done: 'Це завдання вже виконано, його не можна обміняти.',
     swap_accepted_msg: '✅ Обмін прийнято! {from} і {to} обмінялися завданнями.',
+    swap_accepted_trade_msg:
+      '✅ Обмін прийнято!\n• {to} тепер прибирає: <b>{fromSection}</b>\n• {from} тепер прибирає: <b>{toSection}</b>',
+    swap_accepted_cover_msg:
+      '✅ Підміну прийнято! {to} забрав(ла) <b>{fromSection}</b> у {from}.',
     swap_declined_msg: '❌ {to} відхилив(ла) обмін.',
     swap_only_target: 'Тільки {to} (або адмін) може відповісти на цей запит.',
     swap_already_resolved: 'Цей запит на обмін уже закрито.',
