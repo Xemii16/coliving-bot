@@ -4,6 +4,7 @@ function makeColBuilder(dbName) {
   let defaultVal = undefined;
   let isPk = false;
   let isAutoInc = false;
+  let isUnique = false;
   const builder = {
     __colBuilder: true,
     dbName,
@@ -12,12 +13,16 @@ function makeColBuilder(dbName) {
       isAutoInc = Boolean(opts?.autoIncrement);
       return builder;
     },
-    unique() { return builder; },
+    unique() {
+      isUnique = true;
+      return builder;
+    },
     notNull() { return builder; },
     default(v) {
       defaultVal = v;
       return builder;
     },
+    deprecated() { return builder; },
     build(tableName, key) {
       return {
         __col: true,
@@ -33,6 +38,7 @@ function makeColBuilder(dbName) {
         },
         isPk() { return isPk; },
         isAutoInc() { return isAutoInc; },
+        isUnique() { return isUnique; },
       };
     },
   };
@@ -40,14 +46,22 @@ function makeColBuilder(dbName) {
 }
 
 export function table(name, columnsDef, extrasFn) {
-  const tbl = { __table: name, __cols: {} };
+  const tbl = { __table: name, __cols: {}, __uniqueIndexes: [] };
   for (const [jsKey, colBuilder] of Object.entries(columnsDef)) {
     const col = colBuilder.build(name, jsKey);
     tbl.__cols[jsKey] = col;
     tbl[jsKey] = col;
+    if (col.isUnique()) {
+      tbl.__uniqueIndexes.push({ name: `uq_${name}_${col.name}`, cols: [jsKey] });
+    }
   }
   if (typeof extrasFn === 'function') {
-    extrasFn(tbl);
+    const extras = extrasFn(tbl) || {};
+    for (const entry of Object.values(extras)) {
+      if (entry && entry.__unique && !entry.__deprecated) {
+        tbl.__uniqueIndexes.push({ name: entry.name, cols: entry.cols });
+      }
+    }
   }
   return tbl;
 }
@@ -59,8 +73,23 @@ export const float = real;
 export const numeric = real;
 export const boolean = (dbName) => makeColBuilder(dbName);
 export const json = (dbName) => makeColBuilder(dbName);
-export const index = (name) => ({ on: () => ({ name, where: () => ({ name }) }) });
-export const uniqueIndex = index;
+function makeIndex(name, isUnique) {
+  return {
+    on(...cols) {
+      const obj = {
+        name,
+        __unique: isUnique,
+        __deprecated: false,
+        cols: cols.map((c) => c.key),
+        where() { return obj; },
+        deprecated() { obj.__deprecated = true; return obj; },
+      };
+      return obj;
+    },
+  };
+}
+export const index = (name) => makeIndex(name, false);
+export const uniqueIndex = (name) => makeIndex(name, true);
 export const check = () => ({});
 export const sql = (strings, ...values) => ({
   __sql: true,
@@ -174,10 +203,32 @@ export const db = {
   insert(tbl) {
     let vals = [];
     let hasReturning = false;
+    let conflictMode = null; // null | 'nothing' | 'update'
+    let conflictTarget = null;
+    let conflictSet = null;
+
+    function findConflictRow(ts, row, targetCols) {
+      // SQLite treats NULLs as distinct in unique indexes
+      if (targetCols.some((k) => row[k] === null || row[k] === undefined)) return null;
+      return ts.rows.find((existing) =>
+        targetCols.every((k) => existing[k] === row[k]),
+      ) || null;
+    }
 
     const builder = {
       values(v) {
         vals = Array.isArray(v) ? v : [v];
+        return builder;
+      },
+      onConflictDoNothing({ target } = {}) {
+        conflictMode = 'nothing';
+        conflictTarget = Array.isArray(target) ? target.map((c) => c.key) : target ? [target.key] : null;
+        return builder;
+      },
+      onConflictDoUpdate({ target, set } = {}) {
+        conflictMode = 'update';
+        conflictTarget = Array.isArray(target) ? target.map((c) => c.key) : target ? [target.key] : null;
+        conflictSet = set || {};
         return builder;
       },
       returning() {
@@ -199,6 +250,41 @@ export const db = {
               row[k] = def !== undefined ? structuredClone(def) : null;
             }
           }
+
+          let conflictRow = null;
+          if (conflictTarget) {
+            conflictRow = findConflictRow(ts, row, conflictTarget);
+          } else {
+            for (const uq of tbl.__uniqueIndexes || []) {
+              const hit = findConflictRow(ts, row, uq.cols);
+              if (hit) {
+                conflictRow = hit;
+                break;
+              }
+            }
+          }
+
+          if (conflictRow) {
+            if (conflictMode === 'nothing') {
+              continue;
+            }
+            if (conflictMode === 'update') {
+              for (const [k, v] of Object.entries(conflictSet)) {
+                conflictRow[k] = structuredClone(v);
+              }
+              inserted.push(cloneRow(conflictRow));
+              continue;
+            }
+            throw new Error(`UNIQUE constraint failed on ${tbl.__table}`);
+          }
+
+          // Check remaining unique indexes when conflict target didn't match
+          for (const uq of tbl.__uniqueIndexes || []) {
+            if (findConflictRow(ts, row, uq.cols)) {
+              throw new Error(`UNIQUE constraint failed: ${uq.name}`);
+            }
+          }
+
           ts.rows.push(row);
           inserted.push(cloneRow(row));
         }
@@ -269,10 +355,24 @@ export const kv = {
     store.kv.set(key, structuredClone(value));
     return true;
   },
+  async add(key, value) {
+    if (store.kv.has(key)) return false;
+    store.kv.set(key, structuredClone(value));
+    return true;
+  },
   async delete(key) {
     return store.kv.delete(key);
   },
 };
+
+export function seedRawRow(tbl, row) {
+  const ts = getTblStore(tbl.__table);
+  const copy = structuredClone(row);
+  if (copy.id === undefined) copy.id = ts.seq++;
+  else if (copy.id >= ts.seq) ts.seq = copy.id + 1;
+  ts.rows.push(copy);
+  return copy;
+}
 
 export const cache = {
   async get(key) {
