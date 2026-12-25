@@ -12,7 +12,8 @@ import {
 } from '../tgcloud/lib/dbHelpers.js';
 import { generateAndPostSchedule } from '../tgcloud/lib/scheduleEngine.js';
 import { handleGroupCallback } from '../tgcloud/lib/groupActions.js';
-import schedulerTick from '../tgcloud/tasks/schedulerTick.js';
+import schedulerTick, { evaluateSmartReminderStage } from '../tgcloud/tasks/schedulerTick.js';
+import { zonedDateTimeToUnix } from '../tgcloud/lib/time.js';
 import myChatMemberHandler from '../tgcloud/handlers/my_chat_member.js';
 import messageHandler from '../tgcloud/handlers/message.js';
 import { db } from 'sdk';
@@ -252,36 +253,113 @@ test('My Tasks shows only Mark Done (no photo button) and marks done directly re
   assert.equal(doneAsgn.completedByAdmin, false);
 });
 
-test('schedulerTick sends pre-deadline reminder and overdue ping once each', async () => {
-  resetMockState();
-  const group = await ensureGroup({ id: -2003, title: 'Cron House' });
-  await updateGroup(group.id, {
-    deadlineHours: 24,
-    reminderBeforeHours: 6,
+test('smart reminders respect quiet hours, send DM-first stages, skip earlier stages, and fire last_call/overdue once', async () => {
+  // Pure stage checks
+  const sun10 = zonedDateTimeToUnix(2026, 12, 27, 10, 0, 'Europe/Kyiv');
+  const nextSun10 = zonedDateTimeToUnix(2027, 1, 3, 10, 0, 'Europe/Kyiv');
+  const weeklyGroup = {
+    timezone: 'Europe/Kyiv',
+    deadlineMode: 'next_schedule',
+    cadenceType: 'weekly',
+    reminderBeforeHours: 12,
     overduePingEnabled: true,
+  };
+  const freshCycle = {
+    createdAt: sun10,
+    deadlineAt: nextSun10,
+    midReminderSentAt: null,
+    reminderSentAt: null,
+    overdueSentAt: null,
+  };
+
+  // Quiet hours (03:00 Kyiv) suppress reminders even inside last_call window
+  assert.equal(
+    evaluateSmartReminderStage(weeklyGroup, freshCycle, nextSun10 - 3 * 3600),
+    zonedDateTimeToUnix(2027, 1, 3, 7, 0, 'Europe/Kyiv') === nextSun10 - 3 * 3600 ? null : 'last_call',
+  );
+  // Anti-spam: if jumped straight to 2h before deadline (08:00 is quiet, so test fixed_hours overdue at 12:00)
+  const fixedGroup = {
+    timezone: 'Europe/Kyiv',
+    deadlineMode: 'fixed_hours',
     cadenceType: 'manual',
+    reminderBeforeHours: 12,
+    overduePingEnabled: true,
+  };
+  const overdueNoon = zonedDateTimeToUnix(2026, 12, 29, 12, 0, 'Europe/Kyiv');
+  assert.equal(
+    evaluateSmartReminderStage(fixedGroup, { ...freshCycle, deadlineAt: overdueNoon - 3600 }, overdueNoon),
+    'overdue',
+  );
+
+  // Full integration: reachable resident gets DM-only for mid_cycle & pre_deadline; unreachable gets group fallback on pre_deadline
+  let bobDmBlocked = true;
+  resetMockState({
+    apiHandler: (method, params) => {
+      if (method === 'sendMessage' && params.chat_id === 11 && bobDmBlocked) {
+        throw new BotApiError(403, "Forbidden: bot can't initiate conversation");
+      }
+    },
+  });
+
+  const group = await ensureGroup({ id: -2003, title: 'Smart Reminders House' });
+  await updateGroup(group.id, {
+    timezone: 'Europe/Kyiv',
+    deadlineMode: 'next_schedule',
+    cadenceType: 'weekly',
+    scheduleDow: 0,
+    scheduleHour: 10,
+    reminderBeforeHours: 16, // 18:00 Sat before Sun 10:00
+    overduePingEnabled: true,
   });
   await enrollResident(group.id, { id: 10, first_name: 'Olena' });
-  await createSection(group.id, { name: 'Kitchen', tasks: ['Clean'], peopleNeeded: 1 });
+  await enrollResident(group.id, { id: 11, first_name: 'Bob' });
+  await createSection(group.id, { name: 'Kitchen' });
+  await createSection(group.id, { name: 'Bath' });
 
-  const now = Math.floor(Date.now() / 1000);
-  const { cycle } = await generateAndPostSchedule(group.id, { nowSec: now });
+  const start = zonedDateTimeToUnix(2026, 12, 27, 10, 0, 'Europe/Kyiv');
+  const { cycle } = await generateAndPostSchedule(group.id, { nowSec: start });
+  // Deadline should equal next Sunday 10:00
+  const expectedDeadline = zonedDateTimeToUnix(2027, 1, 3, 10, 0, 'Europe/Kyiv');
+  assert.equal(cycle.deadlineAt, expectedDeadline);
 
-  // Move deadline to 2h from now -> inside reminder window
-  await db.update(cycles).set({ deadlineAt: now + 2 * 3600 }).where(eq(cycles.id, cycle.id)).run();
-  await schedulerTick({}, {});
+  const groupCountAfterPost = getApiCalls('sendMessage').filter((c) => c.params.chat_id === -2003).length;
+
+  // Midpoint is Wed 22:00 (inside quiet hours!) -> must NOT fire at Wed 23:00
+  const wed23 = zonedDateTimeToUnix(2026, 12, 30, 23, 0, 'Europe/Kyiv');
+  await schedulerTick({ nowSec: wed23 }, {});
+  assert.equal((await getCycleById(cycle.id)).midReminderSentAt, null);
+
+  // Stage 1: Next morning (Thu 10:00 Kyiv) -> DM-only, zero group messages
+  const thu10 = zonedDateTimeToUnix(2026, 12, 31, 10, 0, 'Europe/Kyiv');
+  await schedulerTick({ nowSec: thu10 }, {});
   let c = await getCycleById(cycle.id);
-  assert.ok(c.reminderSentAt > 0);
-  assert.equal(c.overdueSentAt, null);
+  assert.equal(c.midReminderSentAt, thu10);
+  assert.equal(c.reminderSentAt, null);
+  assert.equal(getApiCalls('sendMessage').filter((m) => m.params.chat_id === -2003).length, groupCountAfterPost);
+  const olenaMidDm = getApiCalls('sendMessage').filter((m) => m.params.chat_id === 10).at(-1);
+  assert.ok(olenaMidDm.params.reply_markup.inline_keyboard[0][0].callback_data.startsWith('g:dn:'));
 
-  // Move deadline to 1h ago -> triggers overdue ping
-  await db.update(cycles).set({ deadlineAt: now - 3600 }).where(eq(cycles.id, cycle.id)).run();
-  await schedulerTick({}, {});
+  // Stage 2: Pre-deadline (Sat 19:00 Kyiv) -> Olena gets DM, Bob (403) triggers single group fallback mentioning ONLY Bob
+  const sat19 = zonedDateTimeToUnix(2027, 1, 2, 19, 0, 'Europe/Kyiv');
+  await schedulerTick({ nowSec: sat19 }, {});
   c = await getCycleById(cycle.id);
-  assert.ok(c.overdueSentAt > 0);
+  assert.equal(c.reminderSentAt, sat19);
+  assert.equal(c.overdueSentAt, null);
+  const groupAfterPre = getApiCalls('sendMessage').filter((m) => m.params.chat_id === -2003);
+  assert.equal(groupAfterPre.length, groupCountAfterPost + 1);
+  assert.ok(groupAfterPre.at(-1).params.text.includes('Bob'));
+  assert.ok(!groupAfterPre.at(-1).params.text.includes('Olena'));
 
-  const sendsBefore = getApiCalls('sendMessage').length;
-  // Running again should not duplicate overdue ping
-  await schedulerTick({}, {});
-  assert.equal(getApiCalls('sendMessage').length, sendsBefore);
+  // Stage 3: Last-call before next schedule (Sun 09:00 Kyiv is 1h before 10:00 -> urgent, fires even within 6h? No, 14h passed anyway)
+  const sun09 = zonedDateTimeToUnix(2027, 1, 3, 9, 0, 'Europe/Kyiv');
+  await schedulerTick({ nowSec: sun09 }, {});
+  c = await getCycleById(cycle.id);
+  assert.equal(c.overdueSentAt, sun09);
+  const groupAfterLast = getApiCalls('sendMessage').filter((m) => m.params.chat_id === -2003);
+  assert.equal(groupAfterLast.length, groupCountAfterPost + 2);
+  assert.ok(groupAfterLast.at(-1).params.text.includes('Final Call'));
+
+  // Deduplication: running again at Sun 09:15 sends nothing extra
+  await schedulerTick({ nowSec: sun09 + 900 }, {});
+  assert.equal(getApiCalls('sendMessage').filter((m) => m.params.chat_id === -2003).length, groupCountAfterPost + 2);
 });

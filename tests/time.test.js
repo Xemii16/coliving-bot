@@ -5,6 +5,8 @@ import {
   getZonedParts,
   zonedDateTimeToUnix,
   computeNextRunAt,
+  isWithinDaytimeWindow,
+  computeCycleDeadline,
 } from '../tgcloud/lib/time.js';
 
 test('isValidTimeZone validates IANA timezones', () => {
@@ -76,4 +78,51 @@ test('computeNextRunAt handles every_n_days cadence', () => {
   const p = getZonedParts(next, 'UTC');
   assert.equal(p.day, 30);
   assert.equal(p.hour, 18);
+});
+
+test('isWithinDaytimeWindow checks 09:00-21:00 in local timezone', () => {
+  const night = zonedDateTimeToUnix(2026, 12, 25, 3, 0, 'Europe/Kyiv');
+  const morningStart = zonedDateTimeToUnix(2026, 12, 25, 9, 0, 'Europe/Kyiv');
+  const afternoon = zonedDateTimeToUnix(2026, 12, 25, 15, 0, 'Europe/Kyiv');
+  const eveningEnd = zonedDateTimeToUnix(2026, 12, 25, 21, 0, 'Europe/Kyiv');
+
+  assert.equal(isWithinDaytimeWindow(night, 'Europe/Kyiv'), false);
+  assert.equal(isWithinDaytimeWindow(morningStart, 'Europe/Kyiv'), true);
+  assert.equal(isWithinDaytimeWindow(afternoon, 'Europe/Kyiv'), true);
+  assert.equal(isWithinDaytimeWindow(eveningEnd, 'Europe/Kyiv'), false);
+});
+
+test('computeCycleDeadline supports next_schedule, manual fallback, and fixed_hours', () => {
+  const start = zonedDateTimeToUnix(2026, 12, 25, 12, 0, 'Europe/Kyiv');
+  const nextRun = zonedDateTimeToUnix(2026, 12, 27, 10, 0, 'Europe/Kyiv');
+
+  // next_schedule with weekly cadence uses next scheduled run
+  assert.equal(
+    computeCycleDeadline(
+      { deadlineMode: 'next_schedule', cadenceType: 'weekly', deadlineHours: 72 },
+      start,
+      nextRun,
+    ),
+    nextRun,
+  );
+
+  // next_schedule with manual cadence falls back to deadlineHours
+  assert.equal(
+    computeCycleDeadline(
+      { deadlineMode: 'next_schedule', cadenceType: 'manual', deadlineHours: 48 },
+      start,
+      null,
+    ),
+    start + 48 * 3600,
+  );
+
+  // fixed_hours ignores nextRun
+  assert.equal(
+    computeCycleDeadline(
+      { deadlineMode: 'fixed_hours', cadenceType: 'weekly', deadlineHours: 24 },
+      start,
+      nextRun,
+    ),
+    start + 24 * 3600,
+  );
 });
