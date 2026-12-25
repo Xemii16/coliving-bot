@@ -518,6 +518,15 @@ export async function handleAdminCallback(cb, parts) {
     await renderCadenceMenu(chatId, updated, messageId);
     return;
   }
+  if (action === 'dlm') {
+    const nextMode = (group.deadlineMode || 'next_schedule') === 'next_schedule'
+      ? 'fixed_hours'
+      : 'next_schedule';
+    const updated = await updateGroup(group.id, { deadlineMode: nextMode });
+    await safeAnswerCallback(cb.id, t(lang, 'saved'), false);
+    await renderCadenceMenu(chatId, updated, messageId);
+    return;
+  }
   if (action === 'dl') {
     const delta = parts[3] === 'p' ? 12 : -12;
     const nextDl = Math.max(12, Math.min(336, group.deadlineHours + delta));
@@ -1063,13 +1072,21 @@ async function renderRotationMenu(chatId, group, messageId) {
 
 async function renderCadenceMenu(chatId, group, messageId) {
   const lang = group.lang || 'en';
+  const deadlineMode = group.deadlineMode || 'next_schedule';
+  const deadlineLabel =
+    deadlineMode === 'next_schedule'
+      ? group.cadenceType !== 'manual'
+        ? t(lang, 'deadline_next_schedule')
+        : t(lang, 'deadline_next_schedule_fallback', { hours: group.deadlineHours })
+      : t(lang, 'deadline_fixed_hours', { hours: group.deadlineHours });
+
   const text = t(lang, 'adm_cad_title', {
     cadence: cadenceLabel(group),
     dow: dayName(lang, group.scheduleDow),
     hour: String(group.scheduleHour).padStart(2, '0'),
     tz: escHtml(group.timezone),
     nextRun: group.nextRunAt ? formatDateTime(group.nextRunAt, group.timezone, lang) : '—',
-    deadline: group.deadlineHours,
+    deadline: deadlineLabel,
     reminder: group.reminderBeforeHours,
     overdue: group.overduePingEnabled ? t(lang, 'yes') : t(lang, 'no'),
   });
@@ -1095,6 +1112,9 @@ async function renderCadenceMenu(chatId, group, messageId) {
     [
       { text: t(lang, 'adm_cad_days_minus'), callback_data: `a:cn:${group.id}:m` },
       { text: t(lang, 'adm_cad_days_plus'), callback_data: `a:cn:${group.id}:p` },
+    ],
+    [
+      { text: `${t(lang, 'adm_cad_dl_mode')}: ${deadlineMode === 'next_schedule' ? t(lang, 'deadline_next_schedule') : `${group.deadlineHours}h`}`, callback_data: `a:dlm:${group.id}` },
     ],
     [
       { text: t(lang, 'adm_cad_dl_minus'), callback_data: `a:dl:${group.id}:m` },

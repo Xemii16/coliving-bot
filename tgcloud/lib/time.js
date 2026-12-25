@@ -143,6 +143,19 @@ export function computeNextRunAt(group, fromUnixSec) {
   return null;
 }
 
+export function isWithinDaytimeWindow(unixSec, timeZone = 'UTC', startHour = 9, endHour = 21) {
+  const { hour } = getZonedParts(unixSec, timeZone);
+  return hour >= startHour && hour < endHour;
+}
+
+export function computeCycleDeadline(group, nowSec, nextRunAt = null) {
+  const mode = group.deadlineMode || 'next_schedule';
+  if (mode === 'next_schedule' && group.cadenceType !== 'manual') {
+    return nextRunAt ?? computeNextRunAt(group, nowSec);
+  }
+  return group.deadlineHours > 0 ? nowSec + group.deadlineHours * 3600 : null;
+}
+
 export function formatDateTime(unixSec, timeZone = 'UTC', lang = 'en') {
   if (!unixSec) return '—';
   const tz = isValidTimeZone(timeZone) ? timeZone : 'UTC';

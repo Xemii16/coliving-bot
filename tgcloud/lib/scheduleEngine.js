@@ -18,7 +18,7 @@ import {
   getResidentSectionHistory,
 } from './dbHelpers.js';
 import { generateAssignments } from './rotation.js';
-import { computeNextRunAt } from './time.js';
+import { computeNextRunAt, computeCycleDeadline } from './time.js';
 import { getBotUsername } from './auth.js';
 import {
   renderScheduleMessage,
@@ -91,10 +91,12 @@ export async function previewNextSchedule(groupId) {
     })),
   ];
 
+  const previewNow = nowUnix();
+  const previewNextRun = computeNextRunAt(group, previewNow);
   const fakeCycle = {
     cycleNumber: nextCycleNumber,
     rotationModeUsed: group.rotationMode,
-    deadlineAt: group.deadlineHours ? nowUnix() + group.deadlineHours * 3600 : null,
+    deadlineAt: computeCycleDeadline(group, previewNow, previewNextRun),
   };
 
   const text = renderScheduleMessage(group, fakeCycle, mockAssignments, residentsById, [], {
@@ -190,7 +192,8 @@ async function generateAndPostScheduleLocked(groupId, { nowSec = nowUnix(), rng 
     rng,
   });
 
-  const deadlineAt = group.deadlineHours > 0 ? nowSec + group.deadlineHours * 3600 : null;
+  const nextRunAt = computeNextRunAt(group, nowSec);
+  const deadlineAt = computeCycleDeadline(group, nowSec, nextRunAt);
   const insertedCycles = await db
     .insert(cycles)
     .values({
@@ -246,7 +249,6 @@ async function generateAndPostScheduleLocked(groupId, { nowSec = nowUnix(), rng 
   }
 
   // Advance rotation offset & next scheduled auto-run
-  const nextRunAt = computeNextRunAt(group, nowSec);
   const updatedGroup = await updateGroup(groupId, {
     rotationOffset: plan.nextOffset,
     nextRunAt,

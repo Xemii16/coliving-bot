@@ -143,6 +143,20 @@ export const STRINGS = {
     swap_already_resolved: 'This swap request is already resolved.',
 
     // Reminders
+    mid_reminder_dm:
+      '🧹 <b>Gentle Check-in — {title} (Cycle #{num})</b>\n' +
+      'We are halfway to the deadline (<b>{deadline}</b>).\n' +
+      'Your open section(s):\n{list}\n\n' +
+      '<i>Tap below whenever you are done!</i>',
+    pre_reminder_dm:
+      '⏰ <b>Upcoming Deadline — {title} (Cycle #{num})</b>\n' +
+      'Due: <b>{deadline}</b>\n' +
+      'Still open:\n{list}\n\n' +
+      '<i>Already cleaned? Tap Done below so the group knows.</i>',
+    last_call_msg:
+      '⏳ <b>Final Call Before Next Schedule — Cycle #{num}</b>\n' +
+      'New schedule starts at <b>{deadline}</b>. Still open:\n{list}\n\n' +
+      '<i>If you already cleaned and forgot to tap Done, an admin can check it off via 👑 Admin Check-off.</i>',
     reminder_msg:
       '⏰ <b>Cleaning Reminder — Cycle #{num}</b>\n' +
       'Deadline: <b>{deadline}</b>\n' +
@@ -289,15 +303,20 @@ export const STRINGS = {
     adm_rot_reset_offset: '🔁 Reset Offset (0)',
 
     // Admin: Cadence
+    deadline_next_schedule: 'Until next schedule',
+    deadline_next_schedule_fallback: '{hours}h after posting (set cadence for next schedule)',
+    deadline_fixed_hours: '{hours}h after posting',
+    adm_cad_dl_mode: '⏳ Deadline mode',
     adm_cad_title:
       '📅 <b>Schedule &amp; Cadence</b>\n\n' +
       'Cadence: <b>{cadence}</b>\n' +
       'Day: <b>{dow}</b> | Hour: <b>{hour}:00</b>\n' +
       'Timezone: <b>{tz}</b>\n' +
       'Next auto-run: <b>{nextRun}</b>\n' +
-      'Deadline: <b>{deadline}h</b> after posting\n' +
-      'Reminder: <b>{reminder}h</b> before deadline\n' +
-      'Overdue pings: <b>{overdue}</b>',
+      'Deadline: <b>{deadline}</b>\n' +
+      'Pre-deadline DM: <b>{reminder}h</b> before deadline\n' +
+      'Final group ping: <b>{overdue}</b>\n' +
+      '<i>Smart reminders run only 09:00–21:00 local time and DM residents first.</i>',
     adm_cad_dow: '📆 Day',
     adm_cad_hour_minus: '➖ Hour',
     adm_cad_hour_plus: '➕ Hour',
@@ -516,6 +535,20 @@ export const STRINGS = {
     swap_already_resolved: 'Цей запит на обмін уже закрито.',
 
     // Reminders
+    mid_reminder_dm:
+      '🧹 <b>Нагадування — {title} (Цикл #{num})</b>\n' +
+      'Минула половина часу до дедлайну (<b>{deadline}</b>).\n' +
+      'Ваші відкриті секції:\n{list}\n\n' +
+      '<i>Натисніть кнопку нижче, коли приберете!</i>',
+    pre_reminder_dm:
+      '⏰ <b>Скоро дедлайн — {title} (Цикл #{num})</b>\n' +
+      'До: <b>{deadline}</b>\n' +
+      'Ще не позначено:\n{list}\n\n' +
+      '<i>Вже прибрали? Натисніть «Виконано», щоб оновити графік.</i>',
+    last_call_msg:
+      '⏳ <b>Останнє нагадування перед новим графіком — Цикл #{num}</b>\n' +
+      'Новий цикл стартує <b>{deadline}</b>. Ще відкрито:\n{list}\n\n' +
+      '<i>Якщо вже прибрали й забули натиснути кнопку, адмін може відмітити через 👑 Відмітка адміна.</i>',
     reminder_msg:
       '⏰ <b>Нагадування про прибирання — Цикл #{num}</b>\n' +
       'Дедлайн: <b>{deadline}</b>\n' +
@@ -662,15 +695,20 @@ export const STRINGS = {
     adm_rot_reset_offset: '🔁 Скинути зсув (0)',
 
     // Admin: Cadence
+    deadline_next_schedule: 'До наступного графіка',
+    deadline_next_schedule_fallback: '{hours} год після публікації (налаштуйте авто-розклад)',
+    deadline_fixed_hours: '{hours} год після публікації',
+    adm_cad_dl_mode: '⏳ Режим дедлайну',
     adm_cad_title:
       '📅 <b>Розклад і частота</b>\n\n' +
       'Частота: <b>{cadence}</b>\n' +
       'День: <b>{dow}</b> | Година: <b>{hour}:00</b>\n' +
       'Часовий пояс: <b>{tz}</b>\n' +
       'Наступний запуск: <b>{nextRun}</b>\n' +
-      'Дедлайн: <b>{deadline} год</b> після публікації\n' +
-      'Нагадування: за <b>{reminder} год</b> до дедлайну\n' +
-      'Сповіщення про прострочення: <b>{overdue}</b>',
+      'Дедлайн: <b>{deadline}</b>\n' +
+      'Нагадування в особисті: за <b>{reminder} год</b>\n' +
+      'Фінальний пінг у групі: <b>{overdue}</b>\n' +
+      '<i>Розумні нагадування працюють лише з 09:00 до 21:00 і спочатку пишуть в особисті.</i>',
     adm_cad_dow: '📆 День',
     adm_cad_hour_minus: '➖ Година',
     adm_cad_hour_plus: '➕ Година',

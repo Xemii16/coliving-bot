@@ -33,6 +33,7 @@ export const groups = table('groups', {
   nextRunAt: integer('next_run_at'),
 
   verifyMode: text('verify_mode').notNull().default('trust_admin'), // 'trust_admin' | 'photo_required' | 'admin_approve'
+  deadlineMode: text('deadline_mode').notNull().default('next_schedule'), // 'next_schedule' | 'fixed_hours'
   deadlineHours: integer('deadline_hours').notNull().default(72),
   reminderBeforeHours: integer('reminder_before_hours').notNull().default(12),
   overduePingEnabled: boolean('overdue_ping_enabled').notNull().default(true),
@@ -111,6 +112,7 @@ export const cycles = table('cycles', {
   status: text('status').notNull().default('active'), // 'active' | 'completed' | 'cancelled'
   messageId: integer('message_id'),
   deadlineAt: integer('deadline_at'),
+  midReminderSentAt: integer('mid_reminder_sent_at'),
   reminderSentAt: integer('reminder_sent_at'),
   overdueSentAt: integer('overdue_sent_at'),
   createdAt: integer('created_at').notNull().default(sql`(unixepoch())`),
