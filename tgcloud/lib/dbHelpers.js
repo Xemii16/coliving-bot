@@ -659,21 +659,6 @@ export async function listUnpaidReimbursements(groupId) {
     .all();
 }
 
-export async function listNextCyclePendingPurchases(groupId) {
-  return await db
-    .select()
-    .from(purchases)
-    .where(
-      and(
-        eq(purchases.groupId, groupId),
-        eq(purchases.status, 'pending'),
-        eq(purchases.scheduleForNextCycle, true),
-      ),
-    )
-    .orderBy(asc(purchases.id))
-    .all();
-}
-
 export async function createPurchase(groupId, opts) {
   const inserted = await db
     .insert(purchases)

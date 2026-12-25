@@ -319,8 +319,6 @@ export function renderPurchaseMessage(group, purchase, residentsById) {
           due: formatDateTime(purchase.dueAt, group.timezone, lang),
         }),
       );
-    } else if (purchase.scheduleForNextCycle) {
-      lines.push(t(lang, 'purchase_next_cycle'));
     }
   }
 

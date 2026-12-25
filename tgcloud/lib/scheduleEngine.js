@@ -16,14 +16,8 @@ import {
   listCycleAssignments,
   getLastCycleAssignments,
   getResidentSectionHistory,
-  listNextCyclePendingPurchases,
-  listPurchaseRules,
-  updatePurchaseRule,
-  createPurchase,
-  updatePurchase,
-  getPurchaseStatsByResident,
 } from './dbHelpers.js';
-import { generateAssignments, pickNextPurchaseResident } from './rotation.js';
+import { generateAssignments } from './rotation.js';
 import { computeNextRunAt } from './time.js';
 import { getBotUsername } from './auth.js';
 import {
@@ -103,8 +97,7 @@ export async function previewNextSchedule(groupId) {
     deadlineAt: group.deadlineHours ? nowUnix() + group.deadlineHours * 3600 : null,
   };
 
-  const pendingPurchases = await listNextCyclePendingPurchases(groupId);
-  const text = renderScheduleMessage(group, fakeCycle, mockAssignments, residentsById, pendingPurchases, {
+  const text = renderScheduleMessage(group, fakeCycle, mockAssignments, residentsById, [], {
     isPreview: true,
     shortfall: plan.shortfall,
   });
@@ -233,12 +226,9 @@ export async function generateAndPostSchedule(groupId, { nowSec = nowUnix(), rng
   // Consume / reschedule due special cleanings
   await advanceSpecialCleaningsForCycle(groupId);
 
-  // Activate queued next-cycle purchases & cycle-based recurring purchase rules
-  const cyclePurchases = await activatePurchasesForCycle(updatedGroup, newCycle, activeResidents, rng);
-
   const residentsById = await getResidentsMap(groupId);
   const botUsername = await getBotUsername();
-  const text = renderScheduleMessage(updatedGroup, newCycle, savedAssignments, residentsById, cyclePurchases, {
+  const text = renderScheduleMessage(updatedGroup, newCycle, savedAssignments, residentsById, [], {
     isPreview: false,
     shortfall: plan.shortfall,
   });
@@ -257,70 +247,7 @@ export async function generateAndPostSchedule(groupId, { nowSec = nowUnix(), rng
     newCycle.messageId = sent.message_id;
   }
 
-  return { cycle: newCycle, assignments: savedAssignments, purchases: cyclePurchases };
-}
-
-async function activatePurchasesForCycle(group, cycle, activeResidents, rng) {
-  const activated = [];
-  const purchaseStats = await getPurchaseStatsByResident(group.id);
-  const activeResIds = new Set(activeResidents.map((r) => r.id));
-
-  // 1. One-off purchases queued for next cycle
-  const queued = await listNextCyclePendingPurchases(group.id);
-  for (const p of queued) {
-    let assignedResidentId = p.assignedResidentId;
-    if (!assignedResidentId && p.assignMode === 'auto_rotate' && activeResidents.length > 0) {
-      const picked = pickNextPurchaseResident(activeResidents, purchaseStats, rng);
-      assignedResidentId = picked.id;
-      purchaseStats[picked.id] = {
-        count: (purchaseStats[picked.id]?.count || 0) + 1,
-        lastAt: nowUnix(),
-      };
-    }
-    const updated = await updatePurchase(p.id, {
-      cycleId: cycle.id,
-      assignedResidentId,
-      scheduleForNextCycle: false,
-      dueAt: cycle.deadlineAt ?? null,
-    });
-    activated.push(updated);
-  }
-
-  // 2. Cycle-based recurring purchase rules
-  const rules = await listPurchaseRules(group.id, true);
-  for (const rule of rules) {
-    if (rule.cadenceType !== 'every_n_cycles') continue;
-    if (rule.cyclesUntilDue <= 1) {
-      let assignedResidentId = null;
-      if (rule.assignMode === 'pinned' && rule.pinnedResidentId && activeResIds.has(rule.pinnedResidentId)) {
-        assignedResidentId = rule.pinnedResidentId;
-      } else if (rule.assignMode === 'auto_rotate' && activeResidents.length > 0) {
-        const picked = pickNextPurchaseResident(activeResidents, purchaseStats, rng);
-        assignedResidentId = picked.id;
-        purchaseStats[picked.id] = {
-          count: (purchaseStats[picked.id]?.count || 0) + 1,
-          lastAt: nowUnix(),
-        };
-      }
-      const created = await createPurchase(group.id, {
-        ruleId: rule.id,
-        cycleId: cycle.id,
-        itemName: rule.itemName,
-        notes: rule.notes,
-        assignMode: rule.assignMode,
-        assignedResidentId,
-        dueAt: cycle.deadlineAt ?? null,
-        scheduleForNextCycle: false,
-        currency: group.currency,
-      });
-      activated.push(created);
-      await updatePurchaseRule(rule.id, { cyclesUntilDue: Math.max(1, rule.cadenceInterval) });
-    } else {
-      await updatePurchaseRule(rule.id, { cyclesUntilDue: rule.cyclesUntilDue - 1 });
-    }
-  }
-
-  return activated;
+  return { cycle: newCycle, assignments: savedAssignments, purchases: [] };
 }
 
 export async function refreshScheduleMessage(cycleId) {

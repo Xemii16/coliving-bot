@@ -624,22 +624,13 @@ export async function handleAdminCallback(cb, parts) {
     if (!state || state.groupId !== group.id) {
       return safeAnswerCallback(cb.id, 'Session expired', true);
     }
-    const timing = parts[3]; // n | x | d | c
+    const timing = parts[3]; // n | d
     state.timing = timing;
     if (timing === 'd') {
       state.step = 'pur_interval_days';
       await kv.set(dmStateKey(userId), state, { ttl: DM_STATE_TTL_SEC });
       await safeAnswerCallback(cb.id);
       await sendOrEditMessage(chatId, messageId, t(lang, 'adm_wiz_pur_interval_days'), {
-        reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:p:${group.id}`)] },
-      });
-      return;
-    }
-    if (timing === 'c') {
-      state.step = 'pur_interval_cycles';
-      await kv.set(dmStateKey(userId), state, { ttl: DM_STATE_TTL_SEC });
-      await safeAnswerCallback(cb.id);
-      await sendOrEditMessage(chatId, messageId, t(lang, 'adm_wiz_pur_interval_cycles'), {
         reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:p:${group.id}`)] },
       });
       return;
@@ -672,15 +663,6 @@ export async function handleAdminCallback(cb, parts) {
         createdByTgId: userId,
       });
       feedbackKey = 'adm_pur_added_now';
-    } else if (state.timing === 'x') {
-      await createAndPostPurchase(group, {
-        itemName: state.itemName,
-        assignMode,
-        pinnedResidentId,
-        scheduleForNextCycle: true,
-        createdByTgId: userId,
-      });
-      feedbackKey = 'adm_pur_added_next';
     } else if (state.timing === 'd') {
       const interval = state.interval || 14;
       await createPurchaseRule(group.id, {
@@ -690,17 +672,6 @@ export async function handleAdminCallback(cb, parts) {
         cadenceType: 'every_n_days',
         cadenceInterval: interval,
         nextDueAt: nowUnix() + interval * 86400,
-      });
-      feedbackKey = 'adm_pur_added_rule';
-    } else if (state.timing === 'c') {
-      const interval = state.interval || 1;
-      await createPurchaseRule(group.id, {
-        itemName: state.itemName,
-        assignMode,
-        pinnedResidentId,
-        cadenceType: 'every_n_cycles',
-        cadenceInterval: interval,
-        cyclesUntilDue: 1,
       });
       feedbackKey = 'adm_pur_added_rule';
     }
@@ -1192,15 +1163,14 @@ async function renderPendingPurchasesMenu(chatId, group, messageId) {
 
 async function renderPurchaseRulesMenu(chatId, group, messageId) {
   const lang = group.lang || 'en';
-  const rules = await listPurchaseRules(group.id, true);
+  const rules = (await listPurchaseRules(group.id, true)).filter(
+    (r) => r.cadenceType === 'every_n_days',
+  );
   const lines = [t(lang, 'adm_pur_rules_title')];
   if (rules.length === 0) lines.push('', t(lang, 'adm_pur_rules_empty'));
-  const keyboard = rules.map((r) => {
-    const label = r.cadenceType === 'every_n_cycles'
-      ? `${r.itemName} (/${r.cadenceInterval} cyc)`
-      : `${r.itemName} (/${r.cadenceInterval}d)`;
-    return [{ text: `🗑 ${label}`, callback_data: `a:prx:${group.id}:${r.id}` }];
-  });
+  const keyboard = rules.map((r) => [
+    { text: `🗑 ${r.itemName} (/${r.cadenceInterval}d)`, callback_data: `a:prx:${group.id}:${r.id}` },
+  ]);
   keyboard.push(backRow(lang, `a:p:${group.id}`));
   await sendOrEditMessage(chatId, messageId, lines.join('\n'), {
     reply_markup: { inline_keyboard: keyboard },
@@ -1374,9 +1344,7 @@ export async function handleDmWizardInput(message, state) {
       reply_markup: {
         inline_keyboard: [
           [{ text: t(lang, 'adm_pur_t_now'), callback_data: `a:ptm:${group.id}:n` }],
-          [{ text: t(lang, 'adm_pur_t_next'), callback_data: `a:ptm:${group.id}:x` }],
           [{ text: t(lang, 'adm_pur_t_days'), callback_data: `a:ptm:${group.id}:d` }],
-          [{ text: t(lang, 'adm_pur_t_cycles'), callback_data: `a:ptm:${group.id}:c` }],
           cancelRow(lang, group.id, `a:p:${group.id}`),
         ],
       },
@@ -1386,12 +1354,6 @@ export async function handleDmWizardInput(message, state) {
 
   if (state.step === 'pur_interval_days') {
     state.interval = Math.max(1, Math.min(365, parseInt(text, 10) || 14));
-    await renderPurchaseAssigneePicker(chatId, group, userId, state, null);
-    return;
-  }
-
-  if (state.step === 'pur_interval_cycles') {
-    state.interval = Math.max(1, Math.min(50, parseInt(text, 10) || 1));
     await renderPurchaseAssigneePicker(chatId, group, userId, state, null);
     return;
   }

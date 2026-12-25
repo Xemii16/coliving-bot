@@ -100,14 +100,12 @@ export async function createAndPostPurchase(group, opts, { rng = Math.random } =
   const assignMode = opts.assignMode || 'auto_rotate';
   let assignedResidentId = opts.pinnedResidentId ?? opts.assignedResidentId ?? null;
 
-  if (!opts.scheduleForNextCycle) {
-    if (assignMode === 'auto_rotate' && !assignedResidentId && activeResidents.length > 0) {
-      const stats = await getPurchaseStatsByResident(group.id);
-      const picked = pickNextPurchaseResident(activeResidents, stats, rng);
-      assignedResidentId = picked?.id ?? null;
-    } else if (assignMode === 'open') {
-      assignedResidentId = null;
-    }
+  if (assignMode === 'auto_rotate' && !assignedResidentId && activeResidents.length > 0) {
+    const stats = await getPurchaseStatsByResident(group.id);
+    const picked = pickNextPurchaseResident(activeResidents, stats, rng);
+    assignedResidentId = picked?.id ?? null;
+  } else if (assignMode === 'open') {
+    assignedResidentId = null;
   }
 
   const purchase = await createPurchase(group.id, {
@@ -118,14 +116,10 @@ export async function createAndPostPurchase(group, opts, { rng = Math.random } =
     assignMode,
     assignedResidentId,
     dueAt: opts.dueAt ?? null,
-    scheduleForNextCycle: Boolean(opts.scheduleForNextCycle),
+    scheduleForNextCycle: false,
     currency: group.currency,
     createdByTgId: opts.createdByTgId ?? null,
   });
-
-  if (opts.scheduleForNextCycle) {
-    return purchase;
-  }
 
   const residentsById = await getResidentsMap(group.id);
   const botUsername = await getBotUsername();
@@ -180,8 +174,7 @@ export async function sendPurchasesListToDm(tgUserId, group) {
     const assignee = p.assignedResidentId
       ? mentionResident(residentsById.get(p.assignedResidentId))
       : `<i>${escHtml(t(lang, 'assign_open'))}</i>`;
-    const tag = p.scheduleForNextCycle ? ' <i>(next cycle)</i>' : '';
-    lines.push(`• <b>${escHtml(p.itemName)}</b> — ${assignee}${tag}`);
+    lines.push(`• <b>${escHtml(p.itemName)}</b> — ${assignee}`);
     const row = [];
     if (!p.assignedResidentId || p.assignMode === 'open') {
       row.push({ text: `${t(lang, 'btn_claim_purchase')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:cl:${p.id}` });
@@ -230,8 +223,7 @@ export async function postPurchasesList(group) {
     const assignee = p.assignedResidentId
       ? mentionResident(residentsById.get(p.assignedResidentId))
       : `<i>${escHtml(t(lang, 'assign_open'))}</i>`;
-    const tag = p.scheduleForNextCycle ? ' <i>(next cycle)</i>' : '';
-    lines.push(`• <b>${escHtml(p.itemName)}</b> — ${assignee}${tag}`);
+    lines.push(`• <b>${escHtml(p.itemName)}</b> — ${assignee}`);
     const row = [];
     if (!p.assignedResidentId || p.assignMode === 'open') {
       row.push({ text: `${t(lang, 'btn_claim_purchase')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:cl:${p.id}` });

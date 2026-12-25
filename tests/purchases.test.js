@@ -14,6 +14,7 @@ import {
   parseCostAmount,
 } from '../tgcloud/lib/purchaseEngine.js';
 import messageHandler from '../tgcloud/handlers/message.js';
+import { handleDmWizardInput } from '../tgcloud/lib/adminMenu.js';
 
 test('parseCostAmount accepts integer, decimal dot, and decimal comma', () => {
   assert.equal(parseCostAmount('250'), 250);
@@ -205,4 +206,27 @@ test('buyer can suggest a specific roommate from DM to compensate from joint fun
     editsBefore,
   );
   assert.ok(getApiCalls('sendMessage').some((c) => c.params.chat_id === 201 && c.params.reply_markup?.inline_keyboard?.length > 0));
+});
+
+test('admin purchase wizard only offers immediate (now) or recurring every N days', async () => {
+  resetMockState({
+    apiHandler: (method, params) => {
+      if (method === 'getChatMember') return { status: params.user_id === 1 ? 'creator' : 'member' };
+    },
+  });
+
+  const group = await ensureGroup({ id: -1009, title: 'Simple Purchases' });
+  await handleDmWizardInput(
+    { from: { id: 1 }, chat: { id: 1, type: 'private' }, text: 'Sponges' },
+    { step: 'pur_add_item', groupId: group.id },
+  );
+
+  const prompt = getApiCalls('sendMessage').at(-1);
+  const rows = prompt.params.reply_markup.inline_keyboard;
+  const callbacks = rows.map((r) => r[0].callback_data);
+  assert.deepEqual(callbacks, [
+    `a:ptm:${group.id}:n`,
+    `a:ptm:${group.id}:d`,
+    `a:p:${group.id}`,
+  ]);
 });
