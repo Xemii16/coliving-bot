@@ -173,6 +173,7 @@ export const STRINGS = {
     purchase_unpaid_header: '💰 <b>Unpaid Joint Fund Reimbursements:</b>',
     btn_claim_purchase: "🛒 I'll buy it",
     btn_mark_bought: '✅ Bought',
+    btn_enter_cost_dm: '💵 Enter cost (DM)',
     btn_request_reimb: '💰 Request Joint Fund',
     btn_suggest_payer: '👤 Suggest Person',
     btn_mark_compensated: '💸 Mark Compensated',
@@ -182,6 +183,12 @@ export const STRINGS = {
     purchase_cost_prompt:
       '💵 Reply to this message with the cost of <b>{item}</b> in <b>{currency}</b> (e.g. <code>250</code>).\n' +
       'You can also attach a receipt photo with the cost as caption — or tap <b>Skip</b>.',
+    purchase_cost_prompt_dm:
+      '💵 <b>{title}</b>\nSend the cost of <b>{item}</b> in <b>{currency}</b> (e.g. <code>250</code>).\n' +
+      'You can also send a receipt photo with the cost as caption — or tap <b>Skip</b>.',
+    purchase_bought_check_dm: '✅ Marked bought! Check your DM with the bot to enter the cost.',
+    purchase_bought_open_dm_btn: '✅ Marked bought! Tap "💵 Enter cost (DM)" on the purchase card to enter the amount privately.',
+    purchase_reimb_posted_group: '✅ Reimbursement request posted to <b>{title}</b>!',
     purchase_cost_invalid: 'Please send a valid number (for example: <code>150</code> or <code>99.50</code>), or tap Skip.',
     purchase_cost_saved: '✅ Saved cost: <b>{amount} {currency}</b> for <b>{item}</b>.\nNeed compensation from the joint fund?',
     purchase_pick_payer: '👤 Who should compensate {buyer} for <b>{item}</b> ({amount} {currency}) from the joint fund?',
@@ -543,6 +550,7 @@ export const STRINGS = {
     purchase_unpaid_header: '💰 <b>Очікують компенсації зі спільної каси:</b>',
     btn_claim_purchase: '🛒 Я куплю',
     btn_mark_bought: '✅ Куплено',
+    btn_enter_cost_dm: '💵 Вказати суму (в особистих)',
     btn_request_reimb: '💰 Запитати з каси',
     btn_suggest_payer: '👤 Запропонувати когось',
     btn_mark_compensated: '💸 Компенсовано',
@@ -552,6 +560,12 @@ export const STRINGS = {
     purchase_cost_prompt:
       '💵 Дайте відповідь на це повідомлення сумою покупки <b>{item}</b> у <b>{currency}</b> (напр. <code>250</code>).\n' +
       'Можна додати фото чека з сумою в підписі — або натисніть <b>Пропустити</b>.',
+    purchase_cost_prompt_dm:
+      '💵 <b>{title}</b>\nНадішліть суму покупки <b>{item}</b> у <b>{currency}</b> (напр. <code>250</code>).\n' +
+      'Можна надіслати фото чека з сумою в підписі — або натисніть <b>Пропустити</b>.',
+    purchase_bought_check_dm: '✅ Позначено як куплено! Перевірте особисті з ботом, щоб ввести суму.',
+    purchase_bought_open_dm_btn: '✅ Позначено як куплено! Натисніть «💵 Вказати суму (в особистих)» на картці покупки.',
+    purchase_reimb_posted_group: '✅ Запит компенсації опубліковано в <b>{title}</b>!',
     purchase_cost_invalid: 'Введіть коректне число (наприклад: <code>150</code> або <code>99.50</code>) або натисніть Пропустити.',
     purchase_cost_saved: '✅ Збережено суму: <b>{amount} {currency}</b> для <b>{item}</b>.\nПотрібна компенсація зі спільної каси?',
     purchase_pick_payer: '👤 Кому запропонувати компенсувати {buyer} за <b>{item}</b> ({amount} {currency}) зі спільної каси?',

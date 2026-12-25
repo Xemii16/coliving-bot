@@ -1,6 +1,6 @@
 import { api, kv } from 'sdk';
 import { t } from './i18n.js';
-import { isGroupAdmin } from './auth.js';
+import { isGroupAdmin, getBotUsername } from './auth.js';
 import {
   nowUnix,
   getGroupById,
@@ -32,7 +32,67 @@ import {
 import { groupPromptKey } from './groupActions.js';
 import { refreshScheduleMessage } from './scheduleEngine.js';
 
-const PROMPT_TTL_SEC = 900;
+const DM_COST_TTL_SEC = 1800;
+
+export function dmCostPromptKey(tgUserId) {
+  return `cost_dm:${tgUserId}`;
+}
+
+export async function startPurchaseCostInDm(tgUserId, purchaseId) {
+  const purchase = await getPurchaseById(purchaseId);
+  if (!purchase) {
+    await api.sendMessage({
+      chat_id: tgUserId,
+      text: t('en', 'error_generic'),
+      parse_mode: 'HTML',
+    });
+    return false;
+  }
+  const group = await getGroupById(purchase.groupId);
+  if (!group) {
+    await api.sendMessage({
+      chat_id: tgUserId,
+      text: t('en', 'group_not_found'),
+      parse_mode: 'HTML',
+    });
+    return false;
+  }
+  const lang = group.lang || 'en';
+  const caller = await getResidentByTgUser(group.id, tgUserId);
+  const isAdmin = await isGroupAdmin(group, tgUserId);
+  const isAllowed =
+    isAdmin ||
+    (caller && (caller.id === purchase.boughtByResidentId || caller.id === purchase.assignedResidentId));
+
+  if (!isAllowed) {
+    await api.sendMessage({
+      chat_id: tgUserId,
+      text: t(lang, 'purchase_not_allowed'),
+      parse_mode: 'HTML',
+    });
+    return false;
+  }
+
+  await kv.set(
+    dmCostPromptKey(tgUserId),
+    { type: 'purchase_cost', groupId: group.id, purchaseId: purchase.id },
+    { ttl: DM_COST_TTL_SEC },
+  );
+
+  await api.sendMessage({
+    chat_id: tgUserId,
+    text: t(lang, 'purchase_cost_prompt_dm', {
+      title: escHtml(group.title),
+      item: escHtml(purchase.itemName),
+      currency: escHtml(purchase.currency || group.currency),
+    }),
+    parse_mode: 'HTML',
+    reply_markup: {
+      inline_keyboard: [[{ text: t(lang, 'skip'), callback_data: `p:sk:${purchase.id}` }]],
+    },
+  });
+  return true;
+}
 
 export async function createAndPostPurchase(group, opts, { rng = Math.random } = {}) {
   const activeResidents = await listActiveResidents(group.id);
@@ -67,8 +127,9 @@ export async function createAndPostPurchase(group, opts, { rng = Math.random } =
   }
 
   const residentsById = await getResidentsMap(group.id);
+  const botUsername = await getBotUsername();
   const text = renderPurchaseMessage(group, purchase, residentsById);
-  const replyMarkup = buildPurchaseKeyboard(group, purchase);
+  const replyMarkup = buildPurchaseKeyboard(group, purchase, botUsername);
   const sent = await sendGroupMessageWithMigration(group, text, { reply_markup: replyMarkup });
   if (sent?.message_id) {
     return await updatePurchase(purchase.id, { groupMessageId: sent.message_id });
@@ -154,8 +215,9 @@ export async function postPurchasesList(group) {
 async function refreshPurchaseCard(group, purchase) {
   if (!purchase.groupMessageId) return;
   const residentsById = await getResidentsMap(group.id);
+  const botUsername = await getBotUsername();
   const text = renderPurchaseMessage(group, purchase, residentsById);
-  const replyMarkup = buildPurchaseKeyboard(group, purchase);
+  const replyMarkup = buildPurchaseKeyboard(group, purchase, botUsername);
   try {
     await sendOrEditMessage(group.chatId, purchase.groupMessageId, text, { reply_markup: replyMarkup });
   } catch (e) {
@@ -227,41 +289,24 @@ export async function handlePurchaseCallback(cb, parts) {
       currency: purchase.currency || group.currency,
     });
 
-    await safeAnswerCallback(cb.id);
     await refreshPurchaseCard(group, updated);
     if (updated.cycleId) await refreshScheduleMessage(updated.cycleId);
 
-    // Prompt for optional cost & receipt photo
-    await kv.set(
-      groupPromptKey(group.chatId, user.id),
-      { type: 'purchase_cost', groupId: group.id, purchaseId: updated.id },
-      { ttl: PROMPT_TTL_SEC },
-    );
-    await sendGroupMessageWithMigration(
-      group,
-      t(lang, 'purchase_cost_prompt', {
-        item: escHtml(updated.itemName),
-        currency: escHtml(updated.currency || group.currency),
-      }),
-      {
-        reply_markup: {
-          force_reply: true,
-          selective: true,
-        },
-      },
-    );
-    await sendGroupMessageWithMigration(group, `<i>${escHtml(updated.itemName)}</i>`, {
-      reply_markup: {
-        inline_keyboard: [[
-          { text: t(lang, 'skip'), callback_data: `p:sk:${updated.id}` },
-        ]],
-      },
-    });
+    // Prompt for optional cost & receipt photo privately in bot DM
+    try {
+      await startPurchaseCostInDm(user.id, updated.id);
+      await safeAnswerCallback(cb.id, t(lang, 'purchase_bought_check_dm'), false);
+    } catch (e) {
+      console.warn('startPurchaseCostInDm failed:', e?.code, e?.description || e?.message);
+      await kv.delete(dmCostPromptKey(user.id));
+      await safeAnswerCallback(cb.id, t(lang, 'purchase_bought_open_dm_btn'), true);
+    }
     return;
   }
 
   // Skip cost prompt
   if (action === 'sk' || action === 'nr') {
+    await kv.delete(dmCostPromptKey(user.id));
     await kv.delete(groupPromptKey(group.chatId, user.id));
     await safeAnswerCallback(cb.id, t(lang, 'saved'), false);
     if (cb.message?.message_id) {
@@ -278,8 +323,11 @@ export async function handlePurchaseCallback(cb, parts) {
       reimbursePayerResidentId: payerId,
       reimburseRequestedAt: nowUnix(),
     });
+    const isPrivate = cb.message?.chat?.type === 'private';
     await safeAnswerCallback(cb.id);
-    await sendOrUpdateReimbursementMessage(group, updated, chatId, cb.message?.message_id);
+    await sendOrUpdateReimbursementMessage(group, updated, chatId, cb.message?.message_id, {
+      fromDm: isPrivate,
+    });
     await refreshPurchaseCard(group, updated);
     return;
   }
@@ -323,8 +371,11 @@ export async function handlePurchaseCallback(cb, parts) {
       reimbursePayerResidentId: payerResidentId,
       reimburseRequestedAt: nowUnix(),
     });
+    const isPrivate = cb.message?.chat?.type === 'private';
     await safeAnswerCallback(cb.id);
-    await sendOrUpdateReimbursementMessage(group, updated, chatId, cb.message?.message_id);
+    await sendOrUpdateReimbursementMessage(group, updated, chatId, cb.message?.message_id, {
+      fromDm: isPrivate,
+    });
     await refreshPurchaseCard(group, updated);
     return;
   }
@@ -366,7 +417,7 @@ export async function handlePurchaseCallback(cb, parts) {
   return safeAnswerCallback(cb.id);
 }
 
-async function sendOrUpdateReimbursementMessage(group, purchase, chatId, messageId) {
+async function sendOrUpdateReimbursementMessage(group, purchase, chatId, messageId, { fromDm = false } = {}) {
   const lang = group.lang || 'en';
   const residentsById = await getResidentsMap(group.id);
   const buyer = residentsById.get(purchase.boughtByResidentId ?? purchase.assignedResidentId);
@@ -389,6 +440,28 @@ async function sendOrUpdateReimbursementMessage(group, purchase, chatId, message
     ]],
   };
 
+  if (fromDm) {
+    let sent;
+    if (purchase.reimburseMessageId) {
+      sent = await sendOrEditMessage(group.chatId, purchase.reimburseMessageId, text, {
+        reply_markup: replyMarkup,
+      });
+    } else {
+      sent = await sendGroupMessageWithMigration(group, text, { reply_markup: replyMarkup });
+    }
+    if (sent?.message_id) {
+      await updatePurchase(purchase.id, { reimburseMessageId: sent.message_id });
+    }
+    if (messageId) {
+      await sendOrEditMessage(
+        chatId,
+        messageId,
+        t(lang, 'purchase_reimb_posted_group', { title: escHtml(group.title) }),
+      );
+    }
+    return;
+  }
+
   const sent = await sendOrEditMessage(chatId, messageId, text, { reply_markup: replyMarkup });
   if (sent?.message_id) {
     await updatePurchase(purchase.id, { reimburseMessageId: sent.message_id });
@@ -406,9 +479,14 @@ export function parseCostAmount(rawText) {
 }
 
 export async function handlePurchaseCostReply(message, promptState) {
+  const isPrivate = message.chat?.type === 'private';
+  const promptKey = isPrivate
+    ? dmCostPromptKey(message.from.id)
+    : groupPromptKey(message.chat.id, message.from.id);
+
   const purchase = await getPurchaseById(promptState.purchaseId);
   if (!purchase) {
-    await kv.delete(groupPromptKey(message.chat.id, message.from.id));
+    await kv.delete(promptKey);
     return true;
   }
   const group = await getGroupById(purchase.groupId);
@@ -439,7 +517,7 @@ export async function handlePurchaseCostReply(message, promptState) {
     ...(receiptFileId ? { receiptFileId } : {}),
   });
 
-  await kv.delete(groupPromptKey(message.chat.id, message.from.id));
+  await kv.delete(promptKey);
   await refreshPurchaseCard(group, updated);
 
   await api.sendMessage({

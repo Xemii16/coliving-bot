@@ -302,7 +302,7 @@ export function renderPurchaseMessage(group, purchase, residentsById) {
   return lines.join('\n');
 }
 
-export function buildPurchaseKeyboard(group, purchase) {
+export function buildPurchaseKeyboard(group, purchase, botUsername = null) {
   const lang = group.lang || 'en';
   const rows = [];
 
@@ -314,7 +314,14 @@ export function buildPurchaseKeyboard(group, purchase) {
     row.push({ text: t(lang, 'btn_mark_bought'), callback_data: `p:bg:${purchase.id}` });
     rows.push(row);
   } else if (purchase.status === 'bought') {
-    if (purchase.reimburseStatus === 'none' && typeof purchase.costAmount === 'number') {
+    if (typeof purchase.costAmount !== 'number' && botUsername) {
+      rows.push([
+        {
+          text: t(lang, 'btn_enter_cost_dm'),
+          url: `https://t.me/${botUsername}?start=cost_${purchase.id}`,
+        },
+      ]);
+    } else if (purchase.reimburseStatus === 'none' && typeof purchase.costAmount === 'number') {
       rows.push([
         { text: t(lang, 'btn_request_reimb'), callback_data: `p:rf:${purchase.id}` },
         { text: t(lang, 'btn_suggest_payer'), callback_data: `p:sp:${purchase.id}` },

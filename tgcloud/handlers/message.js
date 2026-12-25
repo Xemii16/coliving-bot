@@ -22,6 +22,8 @@ import {
 import { postCurrentSchedule } from '../lib/scheduleEngine.js';
 import { groupPromptKey, handleProofPhotoInput } from '../lib/groupActions.js';
 import {
+  dmCostPromptKey,
+  startPurchaseCostInDm,
   createAndPostPurchase,
   postPurchasesList,
   handlePurchaseCostReply,
@@ -56,10 +58,18 @@ export default async function (message, _ctx) {
 
     if (parsed?.cmd === 'start') {
       await kv.delete(dmStateKey(user.id));
+      await kv.delete(dmCostPromptKey(user.id));
       if (parsed.args.startsWith('admin_')) {
         const targetChatId = Number(parsed.args.slice('admin_'.length));
         if (Number.isFinite(targetChatId)) {
           await openAdminPanelInDm(user.id, targetChatId, { byChatId: true });
+          return;
+        }
+      }
+      if (parsed.args.startsWith('cost_')) {
+        const purchaseId = Number(parsed.args.slice('cost_'.length));
+        if (Number.isFinite(purchaseId)) {
+          await startPurchaseCostInDm(user.id, purchaseId);
           return;
         }
       }
@@ -74,6 +84,7 @@ export default async function (message, _ctx) {
 
     if (parsed?.cmd === 'admin') {
       await kv.delete(dmStateKey(user.id));
+      await kv.delete(dmCostPromptKey(user.id));
       await openGroupPickerInDm(user.id);
       return;
     }
@@ -84,6 +95,21 @@ export default async function (message, _ctx) {
         text: t('en', 'help_text'),
         parse_mode: 'HTML',
       });
+      return;
+    }
+
+    const costState = await kv.get(dmCostPromptKey(user.id));
+    if (costState && (message.text || message.caption || message.photo)) {
+      if (message.text?.trim() === '/cancel') {
+        await kv.delete(dmCostPromptKey(user.id));
+        await api.sendMessage({
+          chat_id: chat.id,
+          reply_to_message_id: message.message_id,
+          text: t('en', 'cancelled'),
+        });
+        return;
+      }
+      await handlePurchaseCostReply(message, costState);
       return;
     }
 
