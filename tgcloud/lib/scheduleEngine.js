@@ -19,7 +19,6 @@ import {
 } from './dbHelpers.js';
 import { generateAssignments } from './rotation.js';
 import { computeNextRunAt, computeCycleDeadline } from './time.js';
-import { getBotUsername } from './auth.js';
 import {
   renderScheduleMessage,
   buildScheduleKeyboard,
@@ -258,12 +257,11 @@ async function generateAndPostScheduleLocked(groupId, { nowSec = nowUnix(), rng 
   await advanceSpecialCleaningsForCycle(groupId);
 
   const residentsById = await getResidentsMap(groupId);
-  const botUsername = await getBotUsername();
   const text = renderScheduleMessage(updatedGroup, newCycle, savedAssignments, residentsById, [], {
     isPreview: false,
     shortfall: plan.shortfall,
   });
-  const replyMarkup = buildScheduleKeyboard(updatedGroup, newCycle, botUsername);
+  const replyMarkup = buildScheduleKeyboard(updatedGroup, newCycle);
 
   const sent = await sendGroupMessageWithMigration(updatedGroup, text, {
     reply_markup: replyMarkup,
@@ -289,7 +287,6 @@ export async function refreshScheduleMessage(cycleId) {
 
   const assignments = await listCycleAssignments(cycle.id);
   const residentsById = await getResidentsMap(group.id);
-  const botUsername = await getBotUsername();
 
   const cyclePurchases = await db
     .select()
@@ -300,7 +297,7 @@ export async function refreshScheduleMessage(cycleId) {
   const text = renderScheduleMessage(group, cycle, assignments, residentsById, cyclePurchases, {
     isPreview: false,
   });
-  const replyMarkup = buildScheduleKeyboard(group, cycle, botUsername);
+  const replyMarkup = buildScheduleKeyboard(group, cycle);
 
   await sendOrEditMessage(group.chatId, cycle.messageId, text, { reply_markup: replyMarkup });
   return true;
@@ -311,7 +308,6 @@ export async function postCurrentSchedule(group) {
   if (!cycle) return null;
   const assignments = await listCycleAssignments(cycle.id);
   const residentsById = await getResidentsMap(group.id);
-  const botUsername = await getBotUsername();
 
   const cyclePurchases = await db
     .select()
@@ -322,7 +318,7 @@ export async function postCurrentSchedule(group) {
   const text = renderScheduleMessage(group, cycle, assignments, residentsById, cyclePurchases, {
     isPreview: false,
   });
-  const replyMarkup = buildScheduleKeyboard(group, cycle, botUsername);
+  const replyMarkup = buildScheduleKeyboard(group, cycle);
   const sent = await sendGroupMessageWithMigration(group, text, { reply_markup: replyMarkup });
   if (sent?.message_id) {
     await db

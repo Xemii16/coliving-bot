@@ -13,6 +13,7 @@ import {
   getResidentsMap,
 } from '../lib/dbHelpers.js';
 import {
+  buildScheduleKeyboard,
   escHtml,
   formatAssignmentTitle,
   mentionResident,
@@ -213,12 +214,7 @@ async function processGroupTick(group, nowSec) {
                 list: formatPendingList(unreachable),
               }),
               {
-                reply_markup: {
-                  inline_keyboard: [[
-                    { text: t(lang, 'btn_my_tasks'), callback_data: `g:my:${cycle.id}` },
-                    { text: t(lang, 'btn_admin_checkoff'), callback_data: `g:ao:${cycle.id}` },
-                  ]],
-                },
+                reply_markup: buildScheduleKeyboard(group, cycle),
               },
             );
           }
@@ -240,12 +236,7 @@ async function processGroupTick(group, nowSec) {
               list: formatPendingList(pending),
             }),
             {
-              reply_markup: {
-                inline_keyboard: [[
-                  { text: t(lang, 'btn_my_tasks'), callback_data: `g:my:${cycle.id}` },
-                  { text: t(lang, 'btn_admin_checkoff'), callback_data: `g:ao:${cycle.id}` },
-                ]],
-              },
+              reply_markup: buildScheduleKeyboard(group, cycle),
             },
           );
           await db

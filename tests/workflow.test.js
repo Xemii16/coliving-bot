@@ -46,6 +46,15 @@ test('onboarding -> generate -> self-check -> admin check-off override -> duty s
   const { cycle, assignments } = await generateAndPostSchedule(group.id, { nowSec: 1700000000 });
   assert.equal(assignments.length, 2);
 
+  // Schedule message keyboard has strictly 1 row with only Done (g:my) and Swap (g:sw) — no admin buttons
+  const scheduleCall = getApiCalls('sendMessage').filter((c) => c.params.chat_id === -2001).at(-1);
+  assert.equal(scheduleCall.params.reply_markup.inline_keyboard.length, 1);
+  assert.deepEqual(
+    scheduleCall.params.reply_markup.inline_keyboard[0].map((b) => b.callback_data),
+    [`g:my:${cycle.id}`, `g:sw:${cycle.id}`],
+  );
+  assert.ok(scheduleCall.params.reply_markup.inline_keyboard[0].every((b) => !b.url));
+
   const groupSendsAfterSchedule = getApiCalls('sendMessage').filter((c) => c.params.chat_id === -2001).length;
 
   // Join button toast only — zero group spam
@@ -349,6 +358,12 @@ test('smart reminders respect quiet hours, send DM-first stages, skip earlier st
   assert.equal(groupAfterPre.length, groupCountAfterPost + 1);
   assert.ok(groupAfterPre.at(-1).params.text.includes('Bob'));
   assert.ok(!groupAfterPre.at(-1).params.text.includes('Olena'));
+  assert.equal(groupAfterPre.at(-1).params.reply_markup.inline_keyboard.length, 1);
+  assert.deepEqual(
+    groupAfterPre.at(-1).params.reply_markup.inline_keyboard[0].map((b) => b.callback_data),
+    [`g:my:${cycle.id}`, `g:sw:${cycle.id}`],
+  );
+  assert.ok(groupAfterPre.at(-1).params.reply_markup.inline_keyboard[0].every((b) => !b.url));
 
   // Stage 3: Last-call before next schedule (Sun 09:00 Kyiv is 1h before 10:00 -> urgent, fires even within 6h? No, 14h passed anyway)
   const sun09 = zonedDateTimeToUnix(2027, 1, 3, 9, 0, 'Europe/Kyiv');
@@ -358,6 +373,12 @@ test('smart reminders respect quiet hours, send DM-first stages, skip earlier st
   const groupAfterLast = getApiCalls('sendMessage').filter((m) => m.params.chat_id === -2003);
   assert.equal(groupAfterLast.length, groupCountAfterPost + 2);
   assert.ok(groupAfterLast.at(-1).params.text.includes('Final Call'));
+  assert.equal(groupAfterLast.at(-1).params.reply_markup.inline_keyboard.length, 1);
+  assert.deepEqual(
+    groupAfterLast.at(-1).params.reply_markup.inline_keyboard[0].map((b) => b.callback_data),
+    [`g:my:${cycle.id}`, `g:sw:${cycle.id}`],
+  );
+  assert.ok(groupAfterLast.at(-1).params.reply_markup.inline_keyboard[0].every((b) => !b.url));
 
   // Deduplication: running again at Sun 09:15 sends nothing extra
   await schedulerTick({ nowSec: sun09 + 900 }, {});

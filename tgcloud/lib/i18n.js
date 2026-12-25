@@ -156,7 +156,7 @@ export const STRINGS = {
     last_call_msg:
       '⏳ <b>Final Call Before Next Schedule — Cycle #{num}</b>\n' +
       'New schedule starts at <b>{deadline}</b>. Still open:\n{list}\n\n' +
-      '<i>If you already cleaned and forgot to tap Done, an admin can check it off via 👑 Admin Check-off.</i>',
+      '<i>If you already cleaned and forgot to tap Done, an admin can check it off in DM via /admin.</i>',
     reminder_msg:
       '⏰ <b>Cleaning Reminder — Cycle #{num}</b>\n' +
       'Deadline: <b>{deadline}</b>\n' +
@@ -164,7 +164,7 @@ export const STRINGS = {
     overdue_msg:
       '⚠️ <b>Overdue Cleaning — Cycle #{num}</b>\n' +
       'The deadline has passed. Still marked pending:\n{list}\n\n' +
-      '<i>If you already cleaned and forgot to tap Done, an admin can check it off via 👑 Admin Check-off.</i>',
+      '<i>If you already cleaned and forgot to tap Done, an admin can check it off in DM via /admin.</i>',
 
     // Purchases & Joint Fund
     purchase_header: '🛒 <b>Coliving Purchase: {item}</b>',
@@ -548,7 +548,7 @@ export const STRINGS = {
     last_call_msg:
       '⏳ <b>Останнє нагадування перед новим графіком — Цикл #{num}</b>\n' +
       'Новий цикл стартує <b>{deadline}</b>. Ще відкрито:\n{list}\n\n' +
-      '<i>Якщо вже прибрали й забули натиснути кнопку, адмін може відмітити через 👑 Відмітка адміна.</i>',
+      '<i>Якщо вже прибрали й забули натиснути кнопку, адмін може відмітити в особистих через /admin.</i>',
     reminder_msg:
       '⏰ <b>Нагадування про прибирання — Цикл #{num}</b>\n' +
       'Дедлайн: <b>{deadline}</b>\n' +
@@ -556,7 +556,7 @@ export const STRINGS = {
     overdue_msg:
       '⚠️ <b>Прострочене прибирання — Цикл #{num}</b>\n' +
       'Дедлайн минув. Ще не позначено:\n{list}\n\n' +
-      '<i>Якщо ви вже прибрали й забули натиснути кнопку, адмін може відмітити через 👑 Відмітка адміна.</i>',
+      '<i>Якщо ви вже прибрали й забули натиснути кнопку, адмін може відмітити в особистих через /admin.</i>',
 
     // Purchases & Joint Fund
     purchase_header: '🛒 <b>Покупка: {item}</b>',

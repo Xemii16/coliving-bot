@@ -270,24 +270,14 @@ export function renderScheduleMessage(
   return lines.join('\n').trim();
 }
 
-export function buildScheduleKeyboard(group, cycle, botUsername = null) {
+export function buildScheduleKeyboard(group, cycle) {
   const lang = group.lang || 'en';
-  const rows = [
-    [
-      { text: t(lang, 'btn_my_tasks'), callback_data: `g:my:${cycle.id}` },
+  return {
+    inline_keyboard: [[
+      { text: t(lang, 'btn_mark_done'), callback_data: `g:my:${cycle.id}` },
       { text: t(lang, 'btn_swap'), callback_data: `g:sw:${cycle.id}` },
-    ],
-    [
-      { text: t(lang, 'btn_admin_checkoff'), callback_data: `g:ao:${cycle.id}` },
-    ],
-  ];
-  if (botUsername) {
-    rows[1].push({
-      text: t(lang, 'open_admin_btn'),
-      url: `https://t.me/${botUsername}?start=admin_${group.chatId}`,
-    });
-  }
-  return { inline_keyboard: rows };
+    ]],
+  };
 }
 
 export function renderPurchaseMessage(group, purchase, residentsById) {
