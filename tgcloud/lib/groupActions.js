@@ -1,0 +1,530 @@
+import { api, kv } from 'sdk';
+import { t } from './i18n.js';
+import { isGroupAdmin } from './auth.js';
+import {
+  nowUnix,
+  getGroupById,
+  getResidentById,
+  getResidentByTgUser,
+  enrollResident,
+  listActiveResidents,
+  getResidentsMap,
+  getCycleById,
+  getAssignmentById,
+  listCycleAssignments,
+  updateAssignment,
+  getSwapRequestById,
+  createSwapRequest,
+  updateSwapRequest,
+} from './dbHelpers.js';
+import {
+  escHtml,
+  mentionResident,
+  assignmentStatusIcon,
+  safeAnswerCallback,
+  sendGroupMessageWithMigration,
+  sendOrEditMessage,
+} from './formatters.js';
+import { refreshScheduleMessage } from './scheduleEngine.js';
+
+const PROMPT_TTL_SEC = 900;
+
+export function groupPromptKey(chatId, tgUserId) {
+  return `prompt:${chatId}:${tgUserId}`;
+}
+
+export async function handleGroupCallback(cb, parts) {
+  const action = parts[1];
+  const user = cb.from;
+  const chatId = cb.message?.chat?.id;
+
+  if (action === 'jn') {
+    const groupId = Number(parts[2]);
+    const group = await getGroupById(groupId);
+    if (!group) return safeAnswerCallback(cb.id, 'Group not found', true);
+    const existing = await getResidentByTgUser(group.id, user.id);
+    if (existing?.status === 'active') {
+      return safeAnswerCallback(cb.id, t(group.lang, 'join_already', { name: existing.displayName }), false);
+    }
+    const enrolled = await enrollResident(group.id, user);
+    await safeAnswerCallback(cb.id, t(group.lang, 'join_success', { name: enrolled.displayName }), false);
+    await sendGroupMessageWithMigration(
+      group,
+      t(group.lang, 'join_success', { name: mentionResident(enrolled) }),
+    );
+    return;
+  }
+
+  if (action === 'my') {
+    const cycleId = Number(parts[2]);
+    const cycle = await getCycleById(cycleId);
+    if (!cycle) return safeAnswerCallback(cb.id, 'Cycle not found', true);
+    const group = await getGroupById(cycle.groupId);
+    const resident = await getResidentByTgUser(group.id, user.id);
+    const assignments = resident
+      ? (await listCycleAssignments(cycle.id)).filter((a) => !a.isRest && a.residentId === resident.id)
+      : [];
+
+    if (assignments.length === 0) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'my_empty').replace(/<[^>]+>/g, ''), true);
+    }
+
+    await safeAnswerCallback(cb.id);
+    const lines = [t(group.lang, 'my_header'), ''];
+    const keyboard = [];
+    for (const a of assignments) {
+      lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(a.sectionName)}</b>`);
+      if (a.status !== 'done') {
+        keyboard.push([
+          { text: `${t(group.lang, 'btn_mark_done')} · ${a.sectionName.slice(0, 20)}`, callback_data: `g:dn:${a.id}` },
+          { text: t(group.lang, 'btn_attach_photo'), callback_data: `g:ph:${a.id}` },
+        ]);
+      }
+    }
+    await sendGroupMessageWithMigration(group, lines.join('\n'), {
+      reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
+    });
+    return;
+  }
+
+  if (action === 'dn') {
+    const assignmentId = Number(parts[2]);
+    const asgn = await getAssignmentById(assignmentId);
+    if (!asgn) return safeAnswerCallback(cb.id, 'Task not found', true);
+    const group = await getGroupById(asgn.groupId);
+    const resident = await getResidentById(asgn.residentId);
+    const isAdmin = await isGroupAdmin(group, user.id);
+    const isOwner = resident?.tgUserId === user.id;
+
+    if (!isOwner && !isAdmin) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
+    }
+
+    // Photo required mode (admin override always bypasses)
+    if (group.verifyMode === 'photo_required' && !isAdmin && !asgn.proofPhotoFileId) {
+      await safeAnswerCallback(cb.id);
+      await kv.set(
+        groupPromptKey(group.chatId, user.id),
+        { type: 'proof_photo', groupId: group.id, assignmentId: asgn.id },
+        { ttl: PROMPT_TTL_SEC },
+      );
+      await sendGroupMessageWithMigration(
+        group,
+        t(group.lang, 'photo_required_prompt', { section: escHtml(asgn.sectionName) }),
+        { reply_markup: { force_reply: true, selective: true } },
+      );
+      return;
+    }
+
+    if (group.verifyMode === 'admin_approve' && !isAdmin) {
+      await updateAssignment(asgn.id, {
+        status: 'pending_review',
+        completedAt: nowUnix(),
+        completedByTgId: user.id,
+        completedByAdmin: false,
+      });
+      await safeAnswerCallback(cb.id, t(group.lang, 'task_marked_review', { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+      await sendGroupMessageWithMigration(
+        group,
+        t(group.lang, 'review_request_msg', {
+          name: mentionResident(resident),
+          section: escHtml(asgn.sectionName),
+        }),
+        {
+          reply_markup: {
+            inline_keyboard: [[
+              { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
+              { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
+            ]],
+          },
+        },
+      );
+      await refreshScheduleMessage(asgn.cycleId);
+      return;
+    }
+
+    const byAdmin = !isOwner && isAdmin;
+    await updateAssignment(asgn.id, {
+      status: 'done',
+      completedAt: nowUnix(),
+      completedByTgId: user.id,
+      completedByAdmin: byAdmin,
+    });
+    const msgKey = byAdmin ? 'task_marked_done_admin' : 'task_marked_done';
+    await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+    await refreshScheduleMessage(asgn.cycleId);
+    return;
+  }
+
+  if (action === 'ph') {
+    const assignmentId = Number(parts[2]);
+    const asgn = await getAssignmentById(assignmentId);
+    if (!asgn) return safeAnswerCallback(cb.id, 'Task not found', true);
+    const group = await getGroupById(asgn.groupId);
+    const resident = await getResidentById(asgn.residentId);
+    const isAdmin = await isGroupAdmin(group, user.id);
+    if (resident?.tgUserId !== user.id && !isAdmin) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
+    }
+    await safeAnswerCallback(cb.id);
+    await kv.set(
+      groupPromptKey(group.chatId, user.id),
+      { type: 'proof_photo', groupId: group.id, assignmentId: asgn.id },
+      { ttl: PROMPT_TTL_SEC },
+    );
+    await sendGroupMessageWithMigration(
+      group,
+      t(group.lang, 'photo_prompt', { section: escHtml(asgn.sectionName) }),
+      { reply_markup: { force_reply: true, selective: true } },
+    );
+    return;
+  }
+
+  if (action === 'ap' || action === 'rd') {
+    const assignmentId = Number(parts[2]);
+    const asgn = await getAssignmentById(assignmentId);
+    if (!asgn) return safeAnswerCallback(cb.id, 'Task not found', true);
+    const group = await getGroupById(asgn.groupId);
+    if (!(await isGroupAdmin(group, user.id))) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'not_admin'), true);
+    }
+    const nextStatus = action === 'ap' ? 'done' : 'redo';
+    await updateAssignment(asgn.id, {
+      status: nextStatus,
+      completedAt: nextStatus === 'done' ? nowUnix() : null,
+      completedByTgId: user.id,
+      completedByAdmin: nextStatus === 'done',
+    });
+    const msgKey = nextStatus === 'done' ? 'task_marked_done_admin' : 'task_marked_redo';
+    await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+    if (cb.message?.message_id) {
+      await sendOrEditMessage(
+        chatId,
+        cb.message.message_id,
+        t(group.lang, msgKey, { section: escHtml(asgn.sectionName) }),
+      );
+    }
+    await refreshScheduleMessage(asgn.cycleId);
+    return;
+  }
+
+  // Admin check-off panel (in group)
+  if (action === 'ao') {
+    const cycleId = Number(parts[2]);
+    const cycle = await getCycleById(cycleId);
+    if (!cycle) return safeAnswerCallback(cb.id, 'Cycle not found', true);
+    const group = await getGroupById(cycle.groupId);
+    if (!(await isGroupAdmin(group, user.id))) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'not_admin'), true);
+    }
+    await safeAnswerCallback(cb.id);
+    const { text, replyMarkup } = await buildAdminCheckoffMessage(group, cycle);
+    await sendGroupMessageWithMigration(group, text, { reply_markup: replyMarkup });
+    return;
+  }
+
+  if (action === 'at') {
+    const assignmentId = Number(parts[2]);
+    const asgn = await getAssignmentById(assignmentId);
+    if (!asgn) return safeAnswerCallback(cb.id, 'Task not found', true);
+    const group = await getGroupById(asgn.groupId);
+    if (!(await isGroupAdmin(group, user.id))) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'not_admin'), true);
+    }
+
+    const updated = await cycleAssignmentAdminStatus(asgn, user.id);
+    const feedbackKey =
+      updated.status === 'done'
+        ? 'task_marked_done_admin'
+        : updated.status === 'redo'
+          ? 'task_marked_redo'
+          : 'task_marked_pending';
+    await safeAnswerCallback(cb.id, t(group.lang, feedbackKey, { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+
+    const cycle = await getCycleById(asgn.cycleId);
+    if (cycle && cb.message?.message_id) {
+      const { text, replyMarkup } = await buildAdminCheckoffMessage(group, cycle);
+      await sendOrEditMessage(chatId, cb.message.message_id, text, { reply_markup: replyMarkup });
+    }
+    await refreshScheduleMessage(asgn.cycleId);
+    return;
+  }
+
+  // Duty Swap flow
+  if (action === 'sw') {
+    const cycleId = Number(parts[2]);
+    const cycle = await getCycleById(cycleId);
+    if (!cycle) return safeAnswerCallback(cb.id, 'Cycle not found', true);
+    const group = await getGroupById(cycle.groupId);
+    const resident = await getResidentByTgUser(group.id, user.id);
+    const myPending = resident
+      ? (await listCycleAssignments(cycle.id)).filter(
+          (a) => !a.isRest && a.status !== 'done' && a.residentId === resident.id,
+        )
+      : [];
+
+    if (myPending.length === 0) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'swap_no_tasks'), true);
+    }
+
+    await safeAnswerCallback(cb.id);
+    if (myPending.length === 1) {
+      const { text, replyMarkup } = await buildSwapTargetPicker(group, cycle, myPending[0]);
+      await sendGroupMessageWithMigration(group, text, { reply_markup: replyMarkup });
+      return;
+    }
+
+    const keyboard = myPending.map((a) => [
+      { text: `${a.sectionName}`, callback_data: `g:sf:${a.id}` },
+    ]);
+    await sendGroupMessageWithMigration(group, t(group.lang, 'swap_pick_from'), {
+      reply_markup: { inline_keyboard: keyboard },
+    });
+    return;
+  }
+
+  if (action === 'sf') {
+    const fromAsgnId = Number(parts[2]);
+    const fromAsgn = await getAssignmentById(fromAsgnId);
+    if (!fromAsgn) return safeAnswerCallback(cb.id, 'Task not found', true);
+    const group = await getGroupById(fromAsgn.groupId);
+    const cycle = await getCycleById(fromAsgn.cycleId);
+    const resident = await getResidentById(fromAsgn.residentId);
+    if (resident?.tgUserId !== user.id) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
+    }
+    await safeAnswerCallback(cb.id);
+    const { text, replyMarkup } = await buildSwapTargetPicker(group, cycle, fromAsgn);
+    await sendOrEditMessage(chatId, cb.message?.message_id, text, { reply_markup: replyMarkup });
+    return;
+  }
+
+  if (action === 'st') {
+    const fromAsgnId = Number(parts[2]);
+    const toResId = Number(parts[3]);
+    const fromAsgn = await getAssignmentById(fromAsgnId);
+    if (!fromAsgn) return safeAnswerCallback(cb.id, 'Task not found', true);
+    const group = await getGroupById(fromAsgn.groupId);
+    const fromRes = await getResidentById(fromAsgn.residentId);
+    if (fromRes?.tgUserId !== user.id) {
+      return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
+    }
+    const toRes = await getResidentById(toResId);
+    if (!toRes) return safeAnswerCallback(cb.id, 'Resident not found', true);
+
+    const cycleAssignmentsList = await listCycleAssignments(fromAsgn.cycleId);
+    const targetAsgn = cycleAssignmentsList.find(
+      (a) => !a.isRest && a.status !== 'done' && a.residentId === toResId,
+    );
+
+    const swap = await createSwapRequest({
+      groupId: group.id,
+      cycleId: fromAsgn.cycleId,
+      fromAssignmentId: fromAsgn.id,
+      toAssignmentId: targetAsgn?.id ?? null,
+      fromResidentId: fromRes.id,
+      toResidentId: toRes.id,
+    });
+
+    const targetPart = targetAsgn
+      ? t(group.lang, 'swap_target_section_part', { targetSection: escHtml(targetAsgn.sectionName) })
+      : t(group.lang, 'swap_cover_part');
+
+    const text = t(group.lang, 'swap_request_msg', {
+      from: mentionResident(fromRes),
+      section: escHtml(fromAsgn.sectionName),
+      to: mentionResident(toRes),
+      targetSection: targetPart,
+    });
+
+    await safeAnswerCallback(cb.id);
+    const sent = await sendOrEditMessage(chatId, cb.message?.message_id, text, {
+      reply_markup: {
+        inline_keyboard: [[
+          { text: t(group.lang, 'btn_accept_swap'), callback_data: `g:sa:${swap.id}` },
+          { text: t(group.lang, 'btn_decline_swap'), callback_data: `g:sd:${swap.id}` },
+        ]],
+      },
+    });
+    if (sent?.message_id) {
+      await updateSwapRequest(swap.id, { messageId: sent.message_id });
+    }
+    return;
+  }
+
+  if (action === 'sa' || action === 'sd') {
+    const swapId = Number(parts[2]);
+    const swap = await getSwapRequestById(swapId);
+    if (!swap) return safeAnswerCallback(cb.id, 'Swap not found', true);
+    const group = await getGroupById(swap.groupId);
+    if (swap.status !== 'pending') {
+      return safeAnswerCallback(cb.id, t(group.lang, 'swap_already_resolved'), true);
+    }
+
+    const fromRes = await getResidentById(swap.fromResidentId);
+    const toRes = await getResidentById(swap.toResidentId);
+    const isAdmin = await isGroupAdmin(group, user.id);
+    const isTarget = toRes?.tgUserId === user.id;
+
+    if (!isTarget && !isAdmin) {
+      return safeAnswerCallback(
+        cb.id,
+        t(group.lang, 'swap_only_target', { to: toRes?.displayName || '' }),
+        true,
+      );
+    }
+
+    if (action === 'sd') {
+      await updateSwapRequest(swap.id, { status: 'declined' });
+      await safeAnswerCallback(cb.id);
+      await sendOrEditMessage(
+        chatId,
+        cb.message?.message_id,
+        t(group.lang, 'swap_declined_msg', { to: mentionResident(toRes) }),
+      );
+      return;
+    }
+
+    // Accept swap
+    const fromAsgn = await getAssignmentById(swap.fromAssignmentId);
+    if (fromAsgn) {
+      await updateAssignment(fromAsgn.id, { residentId: swap.toResidentId });
+    }
+    if (swap.toAssignmentId) {
+      const toAsgn = await getAssignmentById(swap.toAssignmentId);
+      if (toAsgn) {
+        await updateAssignment(toAsgn.id, { residentId: swap.fromResidentId });
+      }
+    } else {
+      // Target might have had a Rest record in this cycle — swap Rest to requester
+      const cycleAsgns = await listCycleAssignments(swap.cycleId);
+      const targetRest = cycleAsgns.find((a) => a.isRest && a.residentId === swap.toResidentId);
+      if (targetRest) {
+        await updateAssignment(targetRest.id, { residentId: swap.fromResidentId });
+      }
+    }
+
+    await updateSwapRequest(swap.id, { status: 'accepted' });
+    await safeAnswerCallback(cb.id);
+    await sendOrEditMessage(
+      chatId,
+      cb.message?.message_id,
+      t(group.lang, 'swap_accepted_msg', {
+        from: mentionResident(fromRes),
+        to: mentionResident(toRes),
+      }),
+    );
+    await refreshScheduleMessage(swap.cycleId);
+    return;
+  }
+
+  return safeAnswerCallback(cb.id);
+}
+
+export async function cycleAssignmentAdminStatus(asgn, adminTgUserId) {
+  let nextStatus;
+  let completedAt = null;
+  let completedByAdmin = false;
+  if (asgn.status === 'pending' || asgn.status === 'pending_review') {
+    nextStatus = 'done';
+    completedAt = nowUnix();
+    completedByAdmin = true;
+  } else if (asgn.status === 'done') {
+    nextStatus = 'redo';
+  } else {
+    nextStatus = 'pending';
+  }
+  return await updateAssignment(asgn.id, {
+    status: nextStatus,
+    completedAt,
+    completedByTgId: nextStatus === 'done' ? adminTgUserId : null,
+    completedByAdmin,
+  });
+}
+
+export async function buildAdminCheckoffMessage(group, cycle) {
+  const lang = group.lang || 'en';
+  const assignments = (await listCycleAssignments(cycle.id)).filter((a) => !a.isRest);
+  if (assignments.length === 0) {
+    return {
+      text: t(lang, 'admin_checkoff_empty'),
+      replyMarkup: { inline_keyboard: [] },
+    };
+  }
+  const residentsById = await getResidentsMap(group.id);
+  const keyboard = assignments.map((a) => {
+    const res = residentsById.get(a.residentId);
+    const label = `${assignmentStatusIcon(a)} ${a.sectionName} — ${res?.displayName || '?'}`;
+    return [{ text: label.slice(0, 60), callback_data: `g:at:${a.id}` }];
+  });
+  return {
+    text: t(lang, 'admin_checkoff_title', { num: cycle.cycleNumber }),
+    replyMarkup: { inline_keyboard: keyboard },
+  };
+}
+
+async function buildSwapTargetPicker(group, cycle, fromAsgn) {
+  const lang = group.lang || 'en';
+  const activeRes = await listActiveResidents(group.id);
+  const others = activeRes.filter((r) => r.id !== fromAsgn.residentId);
+  if (others.length === 0) {
+    return { text: t(lang, 'swap_no_targets'), replyMarkup: { inline_keyboard: [] } };
+  }
+  const cycleAsgns = await listCycleAssignments(cycle.id);
+  const keyboard = others.map((r) => {
+    const targetTask = cycleAsgns.find((a) => !a.isRest && a.residentId === r.id);
+    const suffix = targetTask ? ` (${targetTask.sectionName})` : '';
+    return [{ text: `${r.displayName}${suffix}`.slice(0, 60), callback_data: `g:st:${fromAsgn.id}:${r.id}` }];
+  });
+  return {
+    text: t(lang, 'swap_pick_to', { section: escHtml(fromAsgn.sectionName) }),
+    replyMarkup: { inline_keyboard: keyboard },
+  };
+}
+
+export async function handleProofPhotoInput(message, promptState) {
+  const photos = message.photo;
+  if (!Array.isArray(photos) || photos.length === 0) return false;
+  const bestPhoto = photos[photos.length - 1];
+  const asgn = await getAssignmentById(promptState.assignmentId);
+  if (!asgn) {
+    await kv.delete(groupPromptKey(message.chat.id, message.from.id));
+    return true;
+  }
+  const group = await getGroupById(asgn.groupId);
+  const isAdmin = await isGroupAdmin(group, message.from.id);
+  const needsReview = group.verifyMode === 'admin_approve' && !isAdmin;
+
+  await updateAssignment(asgn.id, {
+    proofPhotoFileId: bestPhoto.file_id,
+    status: needsReview ? 'pending_review' : 'done',
+    completedAt: nowUnix(),
+    completedByTgId: message.from.id,
+    completedByAdmin: false,
+  });
+
+  await kv.delete(groupPromptKey(message.chat.id, message.from.id));
+
+  const replyText = t(group.lang, needsReview ? 'photo_saved_review' : 'photo_saved_done', {
+    section: escHtml(asgn.sectionName),
+  });
+  const replyMarkup = needsReview
+    ? {
+        inline_keyboard: [[
+          { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
+          { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
+        ]],
+      }
+    : undefined;
+
+  await api.sendMessage({
+    chat_id: message.chat.id,
+    reply_to_message_id: message.message_id,
+    text: replyText,
+    parse_mode: 'HTML',
+    reply_markup: replyMarkup,
+  });
+
+  await refreshScheduleMessage(asgn.cycleId);
+  return true;
+}
