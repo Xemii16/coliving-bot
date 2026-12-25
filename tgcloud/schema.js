@@ -61,9 +61,21 @@ export const residents = table('residents', {
   groupTgUserUidx: uniqueIndex('uidx_residents_group_tg_user').on(t.groupId, t.tgUserId),
 }));
 
+export const rooms = table('rooms', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  groupId: integer('group_id').notNull(),
+  name: text('name').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: integer('created_at').notNull().default(sql`(unixepoch())`),
+}, (t) => ({
+  groupActiveIdx: index('idx_rooms_group_active').on(t.groupId, t.isActive, t.sortOrder),
+}));
+
 export const sections = table('sections', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   groupId: integer('group_id').notNull(),
+  roomId: integer('room_id'),
   name: text('name').notNull(),
   room: text('room'),
   tasks: json('tasks').notNull().default([]),
@@ -72,6 +84,7 @@ export const sections = table('sections', {
   isActive: boolean('is_active').notNull().default(true),
 }, (t) => ({
   groupActiveIdx: index('idx_sections_group_active').on(t.groupId, t.isActive, t.sortOrder),
+  roomIdx: index('idx_sections_room').on(t.roomId, t.sortOrder),
 }));
 
 export const specialCleanings = table('special_cleanings', {
@@ -113,6 +126,7 @@ export const cycleAssignments = table('cycle_assignments', {
   sectionId: integer('section_id'),
   specialCleaningId: integer('special_cleaning_id'),
   residentId: integer('resident_id').notNull(),
+  roomName: text('room_name'),
   sectionName: text('section_name').notNull(),
   tasks: json('tasks').notNull().default([]),
   isRest: boolean('is_rest').notNull().default(false),

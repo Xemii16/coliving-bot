@@ -3,6 +3,7 @@ import { eq, and, ne, or, asc, desc } from 'sdk/db';
 import {
   groups,
   residents,
+  rooms,
   sections,
   specialCleanings,
   cycles,
@@ -283,6 +284,84 @@ export async function removeResident(groupId, residentId) {
   return true;
 }
 
+// ---------- Rooms ----------
+
+export async function getRoomById(roomId) {
+  return await db.select().from(rooms).where(eq(rooms.id, roomId)).get();
+}
+
+export async function listRooms(groupId, onlyActive = false) {
+  const cond = onlyActive
+    ? and(eq(rooms.groupId, groupId), eq(rooms.isActive, true))
+    : eq(rooms.groupId, groupId);
+  return await db
+    .select()
+    .from(rooms)
+    .where(cond)
+    .orderBy(asc(rooms.sortOrder), asc(rooms.id))
+    .all();
+}
+
+export async function createRoom(groupId, { name }) {
+  const all = await listRooms(groupId);
+  let maxOrder = -1;
+  for (const r of all) {
+    if (r.sortOrder > maxOrder) maxOrder = r.sortOrder;
+  }
+  const inserted = await db
+    .insert(rooms)
+    .values({
+      groupId,
+      name: String(name).trim().slice(0, 80),
+      sortOrder: maxOrder + 1,
+      isActive: true,
+      createdAt: nowUnix(),
+    })
+    .returning()
+    .run();
+  return inserted[0];
+}
+
+export async function updateRoom(roomId, patch) {
+  const clean = { ...patch };
+  if (clean.name !== undefined) {
+    clean.name = String(clean.name).trim().slice(0, 80);
+  }
+  await db.update(rooms).set(clean).where(eq(rooms.id, roomId)).run();
+  return await getRoomById(roomId);
+}
+
+export async function reorderRoom(groupId, roomId, direction) {
+  const rows = await listRooms(groupId);
+  const idx = rows.findIndex((r) => r.id === roomId);
+  if (idx === -1) return false;
+  const targetIdx = direction < 0 ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= rows.length) return false;
+
+  const temp = rows[idx];
+  rows[idx] = rows[targetIdx];
+  rows[targetIdx] = temp;
+
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].sortOrder !== i) {
+      await db.update(rooms).set({ sortOrder: i }).where(eq(rooms.id, rows[i].id)).run();
+    }
+  }
+  return true;
+}
+
+export async function deleteRoom(groupId, roomId) {
+  const roomSecs = await listSectionsByRoom(roomId, false);
+  for (const sec of roomSecs) {
+    await deleteSection(groupId, sec.id);
+  }
+  await db
+    .delete(rooms)
+    .where(and(eq(rooms.id, roomId), eq(rooms.groupId, groupId)))
+    .run();
+  return true;
+}
+
 // ---------- Sections ----------
 
 export async function getSectionById(sectionId) {
@@ -301,20 +380,65 @@ export async function listSections(groupId, onlyActive = false) {
     .all();
 }
 
-export async function createSection(groupId, { name, room = null, tasks = [], peopleNeeded = 1 }) {
-  const all = await listSections(groupId);
+export async function listSectionsByRoom(roomId, onlyActive = false) {
+  const cond = onlyActive
+    ? and(eq(sections.roomId, roomId), eq(sections.isActive, true))
+    : eq(sections.roomId, roomId);
+  return await db
+    .select()
+    .from(sections)
+    .where(cond)
+    .orderBy(asc(sections.sortOrder), asc(sections.id))
+    .all();
+}
+
+export async function listActiveSectionsWithRooms(groupId) {
+  const activeRooms = await listRooms(groupId, true);
+  const roomById = new Map();
+  const roomOrder = new Map();
+  for (let i = 0; i < activeRooms.length; i++) {
+    roomById.set(activeRooms[i].id, activeRooms[i]);
+    roomOrder.set(activeRooms[i].id, i);
+  }
+
+  const allActive = await listSections(groupId, true);
+  const result = [];
+  for (const sec of allActive) {
+    if (sec.roomId != null) {
+      const parent = roomById.get(sec.roomId);
+      if (!parent) continue; // skip sections inside paused/deleted rooms
+      result.push({ ...sec, roomName: parent.name, _roomOrd: roomOrder.get(sec.roomId) });
+    } else {
+      // Legacy section not yet attached to a room
+      result.push({ ...sec, roomName: sec.room || null, _roomOrd: activeRooms.length });
+    }
+  }
+
+  result.sort((a, b) => {
+    if (a._roomOrd !== b._roomOrd) return a._roomOrd - b._roomOrd;
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.id - b.id;
+  });
+  return result.map(({ _roomOrd, ...rest }) => rest);
+}
+
+export async function createSection(groupId, { roomId = null, name, room = null }) {
+  const siblings = roomId != null
+    ? await listSectionsByRoom(roomId, false)
+    : await listSections(groupId, false);
   let maxOrder = -1;
-  for (const s of all) {
+  for (const s of siblings) {
     if (s.sortOrder > maxOrder) maxOrder = s.sortOrder;
   }
   const inserted = await db
     .insert(sections)
     .values({
       groupId,
+      roomId: roomId ?? null,
       name: String(name).trim().slice(0, 80),
       room: room ? String(room).trim().slice(0, 80) : null,
-      tasks: Array.isArray(tasks) ? tasks.map((t) => String(t).trim()).filter(Boolean) : [],
-      peopleNeeded: Math.max(1, Math.min(20, Math.floor(Number(peopleNeeded) || 1))),
+      tasks: [],
+      peopleNeeded: 1,
       sortOrder: maxOrder + 1,
       isActive: true,
     })
@@ -324,24 +448,51 @@ export async function createSection(groupId, { name, room = null, tasks = [], pe
 }
 
 export async function updateSection(sectionId, patch) {
-  const clean = { ...patch };
-  if (clean.peopleNeeded !== undefined) {
-    clean.peopleNeeded = Math.max(1, Math.min(20, Math.floor(Number(clean.peopleNeeded) || 1)));
+  const clean = {};
+  if (patch.name !== undefined) {
+    clean.name = String(patch.name).trim().slice(0, 80);
   }
-  if (clean.name !== undefined) {
-    clean.name = String(clean.name).trim().slice(0, 80);
+  if (patch.isActive !== undefined) {
+    clean.isActive = Boolean(patch.isActive);
   }
-  if (clean.tasks !== undefined) {
-    clean.tasks = Array.isArray(clean.tasks)
-      ? clean.tasks.map((t) => String(t).trim()).filter(Boolean)
-      : [];
+  if (patch.roomId !== undefined) {
+    clean.roomId = patch.roomId;
   }
-  await db.update(sections).set(clean).where(eq(sections.id, sectionId)).run();
+  if (patch.sortOrder !== undefined) {
+    clean.sortOrder = patch.sortOrder;
+  }
+  if (Object.keys(clean).length > 0) {
+    await db.update(sections).set(clean).where(eq(sections.id, sectionId)).run();
+  }
   return await getSectionById(sectionId);
 }
 
 export async function reorderSection(groupId, sectionId, direction) {
+  const sec = await getSectionById(sectionId);
+  if (!sec) return false;
+  if (sec.roomId != null) {
+    return await reorderSectionInRoom(sec.roomId, sectionId, direction);
+  }
   const rows = await listSections(groupId);
+  const idx = rows.findIndex((s) => s.id === sectionId);
+  if (idx === -1) return false;
+  const targetIdx = direction < 0 ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= rows.length) return false;
+
+  const temp = rows[idx];
+  rows[idx] = rows[targetIdx];
+  rows[targetIdx] = temp;
+
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].sortOrder !== i) {
+      await db.update(sections).set({ sortOrder: i }).where(eq(sections.id, rows[i].id)).run();
+    }
+  }
+  return true;
+}
+
+export async function reorderSectionInRoom(roomId, sectionId, direction) {
+  const rows = await listSectionsByRoom(roomId, false);
   const idx = rows.findIndex((s) => s.id === sectionId);
   if (idx === -1) return false;
   const targetIdx = direction < 0 ? idx - 1 : idx + 1;
@@ -909,6 +1060,20 @@ export async function deduplicateAllData() {
       for (const oldActive of activeCycles.slice(1)) {
         await db.update(cycles).set({ status: 'completed' }).where(eq(cycles.id, oldActive.id)).run();
         cyclesFixed += 1;
+      }
+    }
+
+    // 4. Attach any legacy sections without roomId to a "General" room
+    const allSecs = await listSections(group.id, false);
+    const orphanSecs = allSecs.filter((s) => s.roomId == null);
+    if (orphanSecs.length > 0) {
+      const existingRooms = await listRooms(group.id, false);
+      let general = existingRooms.find((r) => r.name.toLowerCase() === 'general');
+      if (!general) {
+        general = await createRoom(group.id, { name: 'General' });
+      }
+      for (const sec of orphanSecs) {
+        await db.update(sections).set({ roomId: general.id }).where(eq(sections.id, sec.id)).run();
       }
     }
   }

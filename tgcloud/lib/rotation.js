@@ -396,43 +396,33 @@ export function generateAssignments({
   const pinnedAssignments = [];
 
   for (const sec of sections) {
-    const baseTasks = Array.isArray(sec.tasks) ? sec.tasks.slice() : [];
+    // 1 section = 1 person, no checklists (only optional attached special cleanings)
     const attached = attachedSpecialsBySection[sec.id] || [];
-    for (const sp of attached) {
-      baseTasks.push(`✨ ${sp.title}`);
-    }
-    const count = Math.max(1, Math.floor(Number(sec.peopleNeeded) || 1));
-    for (let i = 0; i < count; i++) {
-      poolSlots.push({
-        sectionId: sec.id,
-        specialCleaningId: null,
-        sectionName: sec.name,
-        tasks: baseTasks.slice(),
-        isRest: false,
-      });
-    }
+    const specialNotes = attached.map((sp) => `✨ ${sp.title}`);
+    poolSlots.push({
+      sectionId: sec.id,
+      specialCleaningId: null,
+      roomName: sec.roomName ?? sec.room ?? null,
+      sectionName: sec.name,
+      tasks: specialNotes,
+      isRest: false,
+    });
   }
 
   for (const sp of standaloneSpecials) {
-    const spTasks = sp.notes ? [sp.notes] : [];
-    const count = Math.max(1, Math.floor(Number(sp.peopleNeeded) || 1));
     const slotBase = {
       sectionId: null,
       specialCleaningId: sp.id,
+      roomName: null,
       sectionName: sp.title,
-      tasks: spTasks,
+      tasks: [],
       isRest: false,
     };
 
     if (sp.pinnedResidentId && activeResIds.has(sp.pinnedResidentId)) {
       pinnedAssignments.push({ ...slotBase, residentId: sp.pinnedResidentId });
-      for (let i = 1; i < count; i++) {
-        poolSlots.push({ ...slotBase, tasks: spTasks.slice() });
-      }
     } else {
-      for (let i = 0; i < count; i++) {
-        poolSlots.push({ ...slotBase, tasks: spTasks.slice() });
-      }
+      poolSlots.push(slotBase);
     }
   }
 

@@ -25,6 +25,7 @@ import {
 import {
   escHtml,
   formatResidentLabel,
+  formatAssignmentTitle,
   mentionResident,
   assignmentStatusIcon,
   safeAnswerCallback,
@@ -75,10 +76,11 @@ export async function sendMyTasksToDm(tgUserId, group) {
   if (myCleaning.length > 0) {
     lines.push(t(lang, 'my_cleaning_header'));
     for (const a of myCleaning) {
-      lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(a.sectionName)}</b>`);
+      const title = formatAssignmentTitle(a);
+      lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(title)}</b>`);
       if (a.status !== 'done') {
         keyboard.push([
-          { text: `${t(lang, 'btn_mark_done')} · ${a.sectionName.slice(0, 18)}`, callback_data: `g:dn:${a.id}` },
+          { text: `${t(lang, 'btn_mark_done')} · ${title.slice(0, 18)}`, callback_data: `g:dn:${a.id}` },
           { text: t(lang, 'btn_attach_photo'), callback_data: `g:ph:${a.id}` },
         ]);
       }
@@ -162,10 +164,11 @@ export async function handleGroupCallback(cb, parts) {
     const lines = [t(group.lang, 'my_header'), `<i>${escHtml(group.title)}</i>`, ''];
     const keyboard = [];
     for (const a of assignments) {
-      lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(a.sectionName)}</b>`);
+      const title = formatAssignmentTitle(a);
+      lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(title)}</b>`);
       if (a.status !== 'done') {
         keyboard.push([
-          { text: `${t(group.lang, 'btn_mark_done')} · ${a.sectionName.slice(0, 20)}`, callback_data: `g:dn:${a.id}` },
+          { text: `${t(group.lang, 'btn_mark_done')} · ${title.slice(0, 20)}`, callback_data: `g:dn:${a.id}` },
           { text: t(group.lang, 'btn_attach_photo'), callback_data: `g:ph:${a.id}` },
         ]);
       }
@@ -204,7 +207,7 @@ export async function handleGroupCallback(cb, parts) {
         user.id,
         t(group.lang, 'photo_required_prompt_dm', {
           title: escHtml(group.title),
-          section: escHtml(asgn.sectionName),
+          section: escHtml(formatAssignmentTitle(asgn)),
         }),
       );
       if (!dm.ok) {
@@ -224,7 +227,7 @@ export async function handleGroupCallback(cb, parts) {
       });
       const reviewText = t(group.lang, 'review_request_msg', {
         name: mentionResident(resident),
-        section: escHtml(asgn.sectionName),
+        section: escHtml(formatAssignmentTitle(asgn)),
       });
       const reviewMarkup = {
         inline_keyboard: [[
@@ -238,14 +241,14 @@ export async function handleGroupCallback(cb, parts) {
       }
       await safeAnswerCallback(
         cb.id,
-        t(group.lang, 'task_marked_review', { section: asgn.sectionName }).replace(/<[^>]+>/g, ''),
+        t(group.lang, 'task_marked_review', { section: formatAssignmentTitle(asgn) }).replace(/<[^>]+>/g, ''),
         false,
       );
       if (cb.message?.chat?.type === 'private' && cb.message?.message_id) {
         await sendOrEditMessage(
           chatId,
           cb.message.message_id,
-          t(group.lang, 'task_marked_review', { section: escHtml(asgn.sectionName) }),
+          t(group.lang, 'task_marked_review', { section: escHtml(formatAssignmentTitle(asgn)) }),
         );
       }
       await refreshScheduleMessage(asgn.cycleId);
@@ -260,12 +263,12 @@ export async function handleGroupCallback(cb, parts) {
       completedByAdmin: byAdmin,
     });
     const msgKey = byAdmin ? 'task_marked_done_admin' : 'task_marked_done';
-    await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+    await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: formatAssignmentTitle(asgn) }).replace(/<[^>]+>/g, ''), false);
     if (cb.message?.chat?.type === 'private' && cb.message?.message_id) {
       await sendOrEditMessage(
         chatId,
         cb.message.message_id,
-        t(group.lang, msgKey, { section: escHtml(asgn.sectionName) }),
+        t(group.lang, msgKey, { section: escHtml(formatAssignmentTitle(asgn)) }),
       );
     }
     await refreshScheduleMessage(asgn.cycleId);
@@ -291,7 +294,7 @@ export async function handleGroupCallback(cb, parts) {
       user.id,
       t(group.lang, 'photo_prompt_dm', {
         title: escHtml(group.title),
-        section: escHtml(asgn.sectionName),
+        section: escHtml(formatAssignmentTitle(asgn)),
       }),
     );
     if (!dm.ok) {
@@ -318,12 +321,12 @@ export async function handleGroupCallback(cb, parts) {
       completedByAdmin: nextStatus === 'done',
     });
     const msgKey = nextStatus === 'done' ? 'task_marked_done_admin' : 'task_marked_redo';
-    await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+    await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: formatAssignmentTitle(asgn) }).replace(/<[^>]+>/g, ''), false);
     if (cb.message?.message_id) {
       await sendOrEditMessage(
         chatId,
         cb.message.message_id,
-        t(group.lang, msgKey, { section: escHtml(asgn.sectionName) }),
+        t(group.lang, msgKey, { section: escHtml(formatAssignmentTitle(asgn)) }),
       );
     }
     await refreshScheduleMessage(asgn.cycleId);
@@ -364,7 +367,7 @@ export async function handleGroupCallback(cb, parts) {
         : updated.status === 'redo'
           ? 'task_marked_redo'
           : 'task_marked_pending';
-    await safeAnswerCallback(cb.id, t(group.lang, feedbackKey, { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+    await safeAnswerCallback(cb.id, t(group.lang, feedbackKey, { section: formatAssignmentTitle(asgn) }).replace(/<[^>]+>/g, ''), false);
 
     const cycle = await getCycleById(asgn.cycleId);
     if (cycle && cb.message?.message_id) {
@@ -398,7 +401,7 @@ export async function handleGroupCallback(cb, parts) {
       dm = await trySendDm(user.id, text, { reply_markup: replyMarkup });
     } else {
       const keyboard = myPending.map((a) => [
-        { text: `${a.sectionName}`, callback_data: `g:sf:${a.id}` },
+        { text: `${formatAssignmentTitle(a)}`.slice(0, 60), callback_data: `g:sf:${a.id}` },
       ]);
       dm = await trySendDm(user.id, t(group.lang, 'swap_pick_from'), {
         reply_markup: { inline_keyboard: keyboard },
@@ -471,7 +474,7 @@ export async function handleGroupCallback(cb, parts) {
     }
 
     const targetPart = targetAsgn
-      ? t(group.lang, 'swap_target_section_part', { targetSection: escHtml(targetAsgn.sectionName) })
+      ? t(group.lang, 'swap_target_section_part', { targetSection: escHtml(formatAssignmentTitle(targetAsgn)) })
       : t(group.lang, 'swap_cover_part');
 
     const swapButtons = {
@@ -489,7 +492,7 @@ export async function handleGroupCallback(cb, parts) {
       const dmText = t(group.lang, 'swap_request_dm_header', {
         title: escHtml(group.title),
         from: mentionResident(fromRes),
-        section: escHtml(fromAsgn.sectionName),
+        section: escHtml(formatAssignmentTitle(fromAsgn)),
         targetSection: targetPart,
       });
       const dmRes = await trySendDm(toRes.tgUserId, dmText, { reply_markup: swapButtons });
@@ -502,7 +505,7 @@ export async function handleGroupCallback(cb, parts) {
     if (!sent) {
       const groupText = t(group.lang, 'swap_request_msg', {
         from: mentionResident(fromRes),
-        section: escHtml(fromAsgn.sectionName),
+        section: escHtml(formatAssignmentTitle(fromAsgn)),
         to: mentionResident(toRes),
         targetSection: targetPart,
       });
@@ -662,7 +665,7 @@ export async function buildAdminCheckoffMessage(group, cycle) {
   const residentsById = await getResidentsMap(group.id);
   const keyboard = assignments.map((a) => {
     const res = residentsById.get(a.residentId);
-    const label = `${assignmentStatusIcon(a)} ${a.sectionName} — ${res ? formatResidentLabel(res, '?') : '?'}`;
+    const label = `${assignmentStatusIcon(a)} ${formatAssignmentTitle(a)} — ${res ? formatResidentLabel(res, '?') : '?'}`;
     return [{ text: label.slice(0, 60), callback_data: `g:at:${a.id}` }];
   });
   return {
@@ -681,11 +684,11 @@ async function buildSwapTargetPicker(group, cycle, fromAsgn) {
   const cycleAsgns = await listCycleAssignments(cycle.id);
   const keyboard = others.map((r) => {
     const targetTask = cycleAsgns.find((a) => !a.isRest && a.residentId === r.id);
-    const suffix = targetTask ? ` (${targetTask.sectionName})` : '';
+    const suffix = targetTask ? ` (${formatAssignmentTitle(targetTask)})` : '';
     return [{ text: `${formatResidentLabel(r)}${suffix}`.slice(0, 60), callback_data: `g:st:${fromAsgn.id}:${r.id}` }];
   });
   return {
-    text: t(lang, 'swap_pick_to', { section: escHtml(fromAsgn.sectionName) }),
+    text: t(lang, 'swap_pick_to', { section: escHtml(formatAssignmentTitle(fromAsgn)) }),
     replyMarkup: { inline_keyboard: keyboard },
   };
 }
@@ -720,13 +723,13 @@ export async function handleProofPhotoInput(message, promptState) {
   await kv.delete(promptKey);
 
   const replyText = t(group.lang, needsReview ? 'photo_saved_review' : 'photo_saved_done', {
-    section: escHtml(asgn.sectionName),
+    section: escHtml(formatAssignmentTitle(asgn)),
   });
 
   if (needsReview) {
     const reviewText = t(group.lang, 'review_request_msg', {
       name: mentionResident(resident),
-      section: escHtml(asgn.sectionName),
+      section: escHtml(formatAssignmentTitle(asgn)),
     });
     const reviewMarkup = {
       inline_keyboard: [[

@@ -226,14 +226,14 @@ export const STRINGS = {
     adm_title:
       '⚙️ <b>Admin Panel — {title}</b>\n\n' +
       '👥 Active residents: <b>{residents}</b>\n' +
-      '🧹 Active sections: <b>{sections}</b>\n' +
+      '🏠 Active rooms: <b>{rooms}</b> ({sections} sections)\n' +
       '🔄 Rotation: <b>{rotation}</b>\n' +
       '📅 Cadence: <b>{cadence}</b>\n' +
       '⏭ Next auto-run: <b>{nextRun}</b>\n' +
       '✨ Special cleanings: <b>{specials}</b>\n' +
       '🛒 Pending purchases: <b>{purchases}</b> (unpaid: <b>{unpaid}</b>)',
     adm_btn_residents: '👥 Residents',
-    adm_btn_sections: '🧹 Rooms & Sections',
+    adm_btn_sections: '🏠 Rooms',
     adm_btn_rotation: '🔄 Rotation',
     adm_btn_cadence: '📅 Schedule & Cadence',
     adm_btn_specials: '✨ Special Cleanings',
@@ -266,27 +266,29 @@ export const STRINGS = {
     adm_wiz_res_name: 'Send the resident’s name (optionally with number/tag after <code>|</code>, e.g. <code>Olena | +380991234567</code> or <code>Olena | Room 4</code>), or /cancel:',
     adm_wiz_res_number: 'Send a number or short tag for <b>{name}</b> (e.g. <code>+380991234567</code>, <code>Room 4</code>, or <code>-</code> to clear), or /cancel:',
 
-    // Admin: Sections
-    adm_sec_title: '🧹 <b>Rooms &amp; Sections — {title}</b>\nEach section can bundle multiple tasks (e.g. floor + sink) and require 1+ people.',
+    // Admin: Rooms & Sections
+    adm_room_title: '🏠 <b>Rooms — {title}</b>\nTap a room to manage its cleaning sections (1 person per section).',
+    adm_room_empty: 'No rooms yet. Tap Add Room to create one.',
+    adm_room_add: '➕ Add Room',
+    adm_room_detail: '🏠 <b>{name}</b>\nActive: <b>{active}</b>\nSections: <b>{count}</b>',
+    adm_room_no_sections: '<i>No sections in this room yet. Tap Add Section.</i>',
+    adm_room_rename: '✏️ Rename Room',
+    adm_room_delete: '🗑 Delete Room',
+    adm_wiz_room_name: 'Send the room name (e.g. <code>Kitchen</code> or <code>Bathroom</code>), or /cancel:',
+    adm_sec_title: '🧹 <b>Sections</b>\nEach section is assigned to 1 person.',
     adm_sec_empty: 'No sections yet. Tap Add Section to create one.',
     adm_sec_add: '➕ Add Section',
     adm_sec_detail:
       '🧹 <b>{name}</b>\n' +
+      'Room: <b>{room}</b>\n' +
       'Active: <b>{active}</b>\n' +
-      'People needed: <b>{people}</b>\n' +
-      'Checklist:\n{tasks}',
-    adm_sec_tasks_empty: '<i>(no checklist items)</i>',
+      'Assigned to: <b>1 person</b>',
     adm_sec_rename: '✏️ Rename',
-    adm_sec_edit_tasks: '📝 Edit Checklist',
-    adm_sec_people_minus: '➖ People',
-    adm_sec_people_plus: '➕ People',
     adm_sec_up: '⬆️ Up',
     adm_sec_down: '⬇️ Down',
     adm_sec_toggle: '👁 Toggle Active',
     adm_sec_delete: '🗑 Delete',
-    adm_wiz_sec_name: 'Send the section/room name (e.g. <code>Kitchen: Floor &amp; Sink</code>), or /cancel:',
-    adm_wiz_sec_tasks: 'Send the checklist tasks, one per line (or send <code>-</code> for none), or /cancel:',
-    adm_wiz_sec_people: 'How many people are needed for this section? Send a number (1–20), or /cancel:',
+    adm_wiz_sec_name: 'Send the cleaning section name (e.g. <code>Floor &amp; Sink</code>), or /cancel:',
 
     // Admin: Rotation
     adm_rot_title:
@@ -615,14 +617,14 @@ export const STRINGS = {
     adm_title:
       '⚙️ <b>Панель адміна — {title}</b>\n\n' +
       '👥 Активні мешканці: <b>{residents}</b>\n' +
-      '🧹 Активні зони: <b>{sections}</b>\n' +
+      '🏠 Активні кімнати: <b>{rooms}</b> ({sections} секцій)\n' +
       '🔄 Ротація: <b>{rotation}</b>\n' +
       '📅 Розклад: <b>{cadence}</b>\n' +
       '⏭ Наступний запуск: <b>{nextRun}</b>\n' +
       '✨ Спецприбирання: <b>{specials}</b>\n' +
       '🛒 Покупки в очікуванні: <b>{purchases}</b> (неоплач.: <b>{unpaid}</b>)',
     adm_btn_residents: '👥 Мешканці',
-    adm_btn_sections: '🧹 Кімнати й зони',
+    adm_btn_sections: '🏠 Кімнати',
     adm_btn_rotation: '🔄 Ротація',
     adm_btn_cadence: '📅 Розклад і частота',
     adm_btn_specials: '✨ Спецприбирання',
@@ -655,27 +657,29 @@ export const STRINGS = {
     adm_wiz_res_name: 'Надішліть імʼя мешканця (за бажанням через <code>|</code> додайте номер/тег, напр. <code>Олена | +380991234567</code> або <code>Олена | Кімната 4</code>) або /cancel:',
     adm_wiz_res_number: 'Надішліть номер або короткий тег для <b>{name}</b> (напр. <code>+380991234567</code>, <code>Кімната 4</code> або <code>-</code>, щоб очистити) або /cancel:',
 
-    // Admin: Sections
-    adm_sec_title: '🧹 <b>Кімнати та зони — {title}</b>\nКожна зона може обʼєднувати кілька завдань (напр. підлога + раковина) і вимагати 1+ людей.',
-    adm_sec_empty: 'Зон ще немає. Натисніть «Додати зону».',
-    adm_sec_add: '➕ Додати зону',
+    // Admin: Rooms & Sections
+    adm_room_title: '🏠 <b>Кімнати — {title}</b>\nНатисніть на кімнату, щоб керувати її секціями (1 секція = 1 людина).',
+    adm_room_empty: 'Кімнат ще немає. Натисніть «Додати кімнату».',
+    adm_room_add: '➕ Додати кімнату',
+    adm_room_detail: '🏠 <b>{name}</b>\nАктивна: <b>{active}</b>\nСекцій: <b>{count}</b>',
+    adm_room_no_sections: '<i>У цій кімнаті ще немає секцій. Натисніть «Додати секцію».</i>',
+    adm_room_rename: '✏️ Перейменувати кімнату',
+    adm_room_delete: '🗑 Видалити кімнату',
+    adm_wiz_room_name: 'Надішліть назву кімнати (напр. <code>Кухня</code> або <code>Ванна</code>) або /cancel:',
+    adm_sec_title: '🧹 <b>Секції</b>\nКожна секція призначається 1 людині.',
+    adm_sec_empty: 'Секцій ще немає. Натисніть «Додати секцію».',
+    adm_sec_add: '➕ Додати секцію',
     adm_sec_detail:
       '🧹 <b>{name}</b>\n' +
+      'Кімната: <b>{room}</b>\n' +
       'Активна: <b>{active}</b>\n' +
-      'Потрібно людей: <b>{people}</b>\n' +
-      'Чекліст:\n{tasks}',
-    adm_sec_tasks_empty: '<i>(чекліст порожній)</i>',
+      'Людей: <b>1</b>',
     adm_sec_rename: '✏️ Перейменувати',
-    adm_sec_edit_tasks: '📝 Редагувати чекліст',
-    adm_sec_people_minus: '➖ Людей',
-    adm_sec_people_plus: '➕ Людей',
     adm_sec_up: '⬆️ Вище',
     adm_sec_down: '⬇️ Нижче',
     adm_sec_toggle: '👁 Увімк/Вимк',
     adm_sec_delete: '🗑 Видалити',
-    adm_wiz_sec_name: 'Надішліть назву зони/кімнати (напр. <code>Кухня: підлога та мийка</code>) або /cancel:',
-    adm_wiz_sec_tasks: 'Надішліть пункти чекліста по одному на рядок (або <code>-</code> якщо без них) або /cancel:',
-    adm_wiz_sec_people: 'Скільки людей потрібно на цю зону? Надішліть число (1–20) або /cancel:',
+    adm_wiz_sec_name: 'Надішліть назву секції прибирання (напр. <code>Підлога та мийка</code>) або /cancel:',
 
     // Admin: Rotation
     adm_rot_title:

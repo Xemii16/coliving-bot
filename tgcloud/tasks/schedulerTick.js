@@ -12,7 +12,7 @@ import {
   listCycleAssignments,
   getResidentsMap,
 } from '../lib/dbHelpers.js';
-import { escHtml, mentionResident, sendGroupMessageWithMigration } from '../lib/formatters.js';
+import { escHtml, formatAssignmentTitle, mentionResident, sendGroupMessageWithMigration } from '../lib/formatters.js';
 import { generateAndPostSchedule } from '../lib/scheduleEngine.js';
 import { triggerDuePurchaseRulesByTime } from '../lib/purchaseEngine.js';
 
@@ -56,7 +56,7 @@ async function processGroupTick(group, nowSec) {
       const residentsById = await getResidentsMap(group.id);
       const formatPendingList = () =>
         pending
-          .map((a) => `• ${mentionResident(residentsById.get(a.residentId))} — <b>${escHtml(a.sectionName)}</b>`)
+          .map((a) => `• ${mentionResident(residentsById.get(a.residentId))} — <b>${escHtml(formatAssignmentTitle(a))}</b>`)
           .join('\n');
 
       // Pre-deadline reminder

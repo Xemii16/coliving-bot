@@ -46,6 +46,11 @@ export function mentionResident(resident, fallback = 'Resident') {
   return extras.length > 0 ? `${baseHtml} (${escHtml(extras.join(' · '))})` : baseHtml;
 }
 
+export function formatAssignmentTitle(asgn) {
+  if (!asgn) return '';
+  return asgn.roomName ? `${asgn.roomName} — ${asgn.sectionName}` : asgn.sectionName;
+}
+
 export function assignmentStatusIcon(assignment) {
   if (assignment.status === 'done') {
     return assignment.completedByAdmin ? '✅👑' : '✅';
@@ -181,46 +186,62 @@ export function renderScheduleMessage(
 
   lines.push('');
 
-  // Group work items by section/special key while preserving order
-  const grouped = [];
-  const groupIndex = new Map();
+  // Group regular work items by Room, and standalone specials under "Special"
+  const roomGroups = [];
+  const roomIndex = new Map();
+  const standaloneSpecials = [];
+
   for (const a of workItems) {
-    const key = a.sectionId != null ? `s:${a.sectionId}` : `sp:${a.specialCleaningId}:${a.sectionName}`;
-    if (!groupIndex.has(key)) {
-      groupIndex.set(key, grouped.length);
-      grouped.push({
-        title: a.sectionName,
-        isSpecial: a.sectionId == null,
-        tasks: Array.isArray(a.tasks) ? a.tasks : [],
+    if (a.sectionId == null) {
+      standaloneSpecials.push(a);
+      continue;
+    }
+    const roomKey = a.roomName || '';
+    if (!roomIndex.has(roomKey)) {
+      roomIndex.set(roomKey, roomGroups.length);
+      roomGroups.push({
+        roomName: a.roomName || null,
         items: [],
       });
     }
-    grouped[groupIndex.get(key)].items.push(a);
+    roomGroups[roomIndex.get(roomKey)].items.push(a);
   }
 
-  for (const sec of grouped) {
-    const badge = sec.isSpecial ? `${t(lang, 'schedule_special_badge')} · ` : '📍 ';
-    lines.push(`${badge}<b>${escHtml(sec.title)}</b>`);
-    for (const item of sec.items) {
-      const res = residentsById.get(item.residentId);
-      const who = mentionResident(res, `#${item.residentId}`);
-      if (isPreview) {
-        lines.push(`   • ${who}`);
-      } else {
-        const icon = assignmentStatusIcon(item);
-        let note = '';
-        if (item.status === 'done' && item.completedByAdmin) {
-          note = ` <i>(${escHtml(t(lang, 'schedule_done_by_admin'))})</i>`;
-        } else if (item.status === 'pending_review') {
-          note = ` <i>(${escHtml(t(lang, 'schedule_pending_review'))})</i>`;
-        } else if (item.status === 'redo') {
-          note = ` <i>(${escHtml(t(lang, 'schedule_redo'))})</i>`;
-        }
-        lines.push(`   ${icon} ${who}${note}`);
-      }
+  const formatLine = (item) => {
+    const res = residentsById.get(item.residentId);
+    const who = mentionResident(res, `#${item.residentId}`);
+    const extraSpecials = Array.isArray(item.tasks) && item.tasks.length > 0
+      ? ` <i>(+ ${escHtml(item.tasks.join(', '))})</i>`
+      : '';
+    if (isPreview) {
+      return `   • <b>${escHtml(item.sectionName)}</b> — ${who}${extraSpecials}`;
     }
-    for (const task of sec.tasks) {
-      lines.push(`   ▫️ <i>${escHtml(task)}</i>`);
+    const icon = assignmentStatusIcon(item);
+    let note = '';
+    if (item.status === 'done' && item.completedByAdmin) {
+      note = ` <i>(${escHtml(t(lang, 'schedule_done_by_admin'))})</i>`;
+    } else if (item.status === 'pending_review') {
+      note = ` <i>(${escHtml(t(lang, 'schedule_pending_review'))})</i>`;
+    } else if (item.status === 'redo') {
+      note = ` <i>(${escHtml(t(lang, 'schedule_redo'))})</i>`;
+    }
+    return `   ${icon} <b>${escHtml(item.sectionName)}</b> — ${who}${note}${extraSpecials}`;
+  };
+
+  for (const rg of roomGroups) {
+    if (rg.roomName) {
+      lines.push(`🏠 <b>${escHtml(rg.roomName)}</b>`);
+    }
+    for (const item of rg.items) {
+      lines.push(formatLine(item));
+    }
+    lines.push('');
+  }
+
+  if (standaloneSpecials.length > 0) {
+    lines.push(`<b>${escHtml(t(lang, 'schedule_special_badge'))}</b>`);
+    for (const item of standaloneSpecials) {
+      lines.push(formatLine(item));
     }
     lines.push('');
   }

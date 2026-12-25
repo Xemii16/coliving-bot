@@ -7,7 +7,7 @@ import {
   updateGroup,
   listActiveResidents,
   getResidentsMap,
-  listSections,
+  listActiveSectionsWithRooms,
   listSpecialCleanings,
   advanceSpecialCleaningsForCycle,
   getActiveCycle,
@@ -51,7 +51,7 @@ export async function previewNextSchedule(groupId) {
   const activeResidents = await listActiveResidents(groupId);
   if (activeResidents.length === 0) return { error: 'NO_RESIDENTS' };
 
-  const activeSections = await listSections(groupId, true);
+  const activeSections = await listActiveSectionsWithRooms(groupId);
   const specials = await listSpecialCleanings(groupId, true);
   const { standaloneSpecials, attachedSpecialsBySection } = partitionDueSpecials(specials);
 
@@ -135,7 +135,7 @@ async function generateAndPostScheduleLocked(groupId, { nowSec = nowUnix(), rng 
   const activeResidents = await listActiveResidents(groupId);
   if (activeResidents.length === 0) return { error: 'NO_RESIDENTS' };
 
-  const activeSections = await listSections(groupId, true);
+  const activeSections = await listActiveSectionsWithRooms(groupId);
   const specials = await listSpecialCleanings(groupId, true);
   const { standaloneSpecials, attachedSpecialsBySection } = partitionDueSpecials(specials);
 
@@ -213,6 +213,7 @@ async function generateAndPostScheduleLocked(groupId, { nowSec = nowUnix(), rng 
       sectionId: a.sectionId ?? null,
       specialCleaningId: a.specialCleaningId ?? null,
       residentId: a.residentId,
+      roomName: a.roomName ?? null,
       sectionName: a.sectionName,
       tasks: a.tasks || [],
       isRest: false,

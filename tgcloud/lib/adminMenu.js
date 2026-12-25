@@ -16,7 +16,15 @@ import {
   toggleResidentStatus,
   reorderResident,
   removeResident,
+  listRooms,
+  getRoomById,
+  createRoom,
+  updateRoom,
+  reorderRoom,
+  deleteRoom,
   listSections,
+  listSectionsByRoom,
+  listActiveSectionsWithRooms,
   getSectionById,
   createSection,
   updateSection,
@@ -113,7 +121,8 @@ export async function openAdminPanelInDm(tgUserId, chatIdOrGroupId, { byChatId =
 async function renderDashboard(chatId, group, messageId) {
   const lang = group.lang || 'en';
   const activeRes = await listActiveResidents(group.id);
-  const activeSec = await listSections(group.id, true);
+  const activeRooms = await listRooms(group.id, true);
+  const activeSec = await listActiveSectionsWithRooms(group.id);
   const specials = await listSpecialCleanings(group.id, true);
   const pendingPurchases = await listPurchases(group.id, 'pending');
   const unpaid = await listUnpaidReimbursements(group.id);
@@ -121,6 +130,7 @@ async function renderDashboard(chatId, group, messageId) {
   const text = t(lang, 'adm_title', {
     title: escHtml(group.title),
     residents: activeRes.length,
+    rooms: activeRooms.length,
     sections: activeSec.length,
     rotation: t(lang, `mode_${group.rotationMode}`),
     cadence: cadenceLabel(group),
@@ -328,10 +338,52 @@ export async function handleAdminCallback(cb, parts) {
     return;
   }
 
-  // ---------- Sections ----------
+  // ---------- Rooms & Sections (Room -> 1-person Sections, no checklists) ----------
   if (action === 's') {
     await safeAnswerCallback(cb.id);
-    await renderSectionsMenu(chatId, group, messageId);
+    await renderRoomsMenu(chatId, group, messageId);
+    return;
+  }
+  if (action === 'rmn') {
+    await kv.set(dmStateKey(userId), { step: 'room_add_name', groupId: group.id }, { ttl: DM_STATE_TTL_SEC });
+    await safeAnswerCallback(cb.id);
+    await sendOrEditMessage(chatId, messageId, t(lang, 'adm_wiz_room_name'), {
+      reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:s:${group.id}`)] },
+    });
+    return;
+  }
+  if (action === 'rmd') {
+    await safeAnswerCallback(cb.id);
+    await renderRoomDetail(chatId, group, Number(parts[3]), messageId);
+    return;
+  }
+  if (action === 'rmr') {
+    const rid = Number(parts[3]);
+    await kv.set(dmStateKey(userId), { step: 'room_rename', groupId: group.id, roomId: rid }, { ttl: DM_STATE_TTL_SEC });
+    await safeAnswerCallback(cb.id);
+    await sendOrEditMessage(chatId, messageId, t(lang, 'adm_wiz_room_name'), {
+      reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:rmd:${group.id}:${rid}`)] },
+    });
+    return;
+  }
+  if (action === 'rma') {
+    const rid = Number(parts[3]);
+    const room = await getRoomById(rid);
+    if (room) await updateRoom(rid, { isActive: !room.isActive });
+    await safeAnswerCallback(cb.id, t(lang, 'saved'), false);
+    await renderRoomDetail(chatId, group, rid, messageId);
+    return;
+  }
+  if (action === 'rmu' || action === 'rmv') {
+    await reorderRoom(group.id, Number(parts[3]), action === 'rmu' ? -1 : 1);
+    await safeAnswerCallback(cb.id);
+    await renderRoomsMenu(chatId, group, messageId);
+    return;
+  }
+  if (action === 'rmx') {
+    await deleteRoom(group.id, Number(parts[3]));
+    await safeAnswerCallback(cb.id, t(lang, 'deleted'), false);
+    await renderRoomsMenu(chatId, group, messageId);
     return;
   }
   if (action === 'sd') {
@@ -340,10 +392,16 @@ export async function handleAdminCallback(cb, parts) {
     return;
   }
   if (action === 'sn') {
-    await kv.set(dmStateKey(userId), { step: 'sec_add_name', groupId: group.id }, { ttl: DM_STATE_TTL_SEC });
+    const roomId = Number(parts[3]) || null;
+    await kv.set(
+      dmStateKey(userId),
+      { step: 'sec_add_name', groupId: group.id, roomId },
+      { ttl: DM_STATE_TTL_SEC },
+    );
     await safeAnswerCallback(cb.id);
+    const backTarget = roomId ? `a:rmd:${group.id}:${roomId}` : `a:s:${group.id}`;
     await sendOrEditMessage(chatId, messageId, t(lang, 'adm_wiz_sec_name'), {
-      reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:s:${group.id}`)] },
+      reply_markup: { inline_keyboard: [cancelRow(lang, group.id, backTarget)] },
     });
     return;
   }
@@ -356,30 +414,16 @@ export async function handleAdminCallback(cb, parts) {
     });
     return;
   }
-  if (action === 'st') {
-    const sid = Number(parts[3]);
-    await kv.set(dmStateKey(userId), { step: 'sec_edit_tasks', groupId: group.id, sectionId: sid }, { ttl: DM_STATE_TTL_SEC });
-    await safeAnswerCallback(cb.id);
-    await sendOrEditMessage(chatId, messageId, t(lang, 'adm_wiz_sec_tasks'), {
-      reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:sd:${group.id}:${sid}`)] },
-    });
-    return;
-  }
-  if (action === 'sm' || action === 'sp') {
+  if (action === 'su' || action === 'sv') {
     const sid = Number(parts[3]);
     const sec = await getSectionById(sid);
-    if (sec) {
-      const nextPeople = Math.max(1, Math.min(20, sec.peopleNeeded + (action === 'sp' ? 1 : -1)));
-      await updateSection(sid, { peopleNeeded: nextPeople });
-    }
-    await safeAnswerCallback(cb.id, t(lang, 'saved'), false);
-    await renderSectionDetail(chatId, group, sid, messageId);
-    return;
-  }
-  if (action === 'su' || action === 'sv') {
-    await reorderSection(group.id, Number(parts[3]), action === 'su' ? -1 : 1);
+    await reorderSection(group.id, sid, action === 'su' ? -1 : 1);
     await safeAnswerCallback(cb.id);
-    await renderSectionsMenu(chatId, group, messageId);
+    if (sec?.roomId != null) {
+      await renderRoomDetail(chatId, group, sec.roomId, messageId);
+    } else {
+      await renderRoomsMenu(chatId, group, messageId);
+    }
     return;
   }
   if (action === 'sa') {
@@ -391,9 +435,15 @@ export async function handleAdminCallback(cb, parts) {
     return;
   }
   if (action === 'sx') {
-    await deleteSection(group.id, Number(parts[3]));
+    const sid = Number(parts[3]);
+    const sec = await getSectionById(sid);
+    await deleteSection(group.id, sid);
     await safeAnswerCallback(cb.id, t(lang, 'deleted'), false);
-    await renderSectionsMenu(chatId, group, messageId);
+    if (sec?.roomId != null) {
+      await renderRoomDetail(chatId, group, sec.roomId, messageId);
+    } else {
+      await renderRoomsMenu(chatId, group, messageId);
+    }
     return;
   }
 
@@ -894,17 +944,38 @@ async function renderResidentDetail(chatId, group, residentId, messageId) {
   await sendOrEditMessage(chatId, messageId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
 
-async function renderSectionsMenu(chatId, group, messageId) {
+async function renderRoomsMenu(chatId, group, messageId) {
   const lang = group.lang || 'en';
-  const list = await listSections(group.id, false);
-  const lines = [t(lang, 'adm_sec_title', { title: escHtml(group.title) })];
-  if (list.length === 0) lines.push('', t(lang, 'adm_sec_empty'));
+  const roomList = await listRooms(group.id, false);
+  const allSecs = await listSections(group.id, false);
+  const countByRoom = new Map();
+  const orphanSecs = [];
+  for (const s of allSecs) {
+    if (s.roomId != null) {
+      countByRoom.set(s.roomId, (countByRoom.get(s.roomId) || 0) + 1);
+    } else {
+      orphanSecs.push(s);
+    }
+  }
 
-  const keyboard = list.map((s) => {
-    const icon = s.isActive ? '🟢' : '⚪';
-    return [{ text: `${icon} ${s.name} (×${s.peopleNeeded})`, callback_data: `a:sd:${group.id}:${s.id}` }];
+  const lines = [t(lang, 'adm_room_title', { title: escHtml(group.title) })];
+  if (roomList.length === 0 && orphanSecs.length === 0) {
+    lines.push('', t(lang, 'adm_room_empty'));
+  }
+
+  const keyboard = roomList.map((rm) => {
+    const icon = rm.isActive ? '🟢' : '⚪';
+    const cnt = countByRoom.get(rm.id) || 0;
+    return [{ text: `${icon} ${rm.name} (${cnt})`.slice(0, 60), callback_data: `a:rmd:${group.id}:${rm.id}` }];
   });
-  keyboard.push([{ text: t(lang, 'adm_sec_add'), callback_data: `a:sn:${group.id}` }]);
+
+  // Show any legacy ungrouped sections so they can still be managed
+  for (const s of orphanSecs) {
+    const icon = s.isActive ? '🟢' : '⚪';
+    keyboard.push([{ text: `${icon} ${s.name}`.slice(0, 60), callback_data: `a:sd:${group.id}:${s.id}` }]);
+  }
+
+  keyboard.push([{ text: t(lang, 'adm_room_add'), callback_data: `a:rmn:${group.id}` }]);
   keyboard.push(backRow(lang, `a:h:${group.id}`));
 
   await sendOrEditMessage(chatId, messageId, lines.join('\n'), {
@@ -912,41 +983,63 @@ async function renderSectionsMenu(chatId, group, messageId) {
   });
 }
 
+async function renderRoomDetail(chatId, group, roomId, messageId) {
+  const lang = group.lang || 'en';
+  const room = await getRoomById(roomId);
+  if (!room || room.groupId !== group.id) {
+    return renderRoomsMenu(chatId, group, messageId);
+  }
+  const secs = await listSectionsByRoom(roomId, false);
+  const text = t(lang, 'adm_room_detail', {
+    name: escHtml(room.name),
+    active: room.isActive ? t(lang, 'yes') : t(lang, 'no'),
+    count: secs.length,
+  }) + (secs.length === 0 ? `\n\n${t(lang, 'adm_room_no_sections')}` : '');
+
+  const keyboard = secs.map((s) => {
+    const icon = s.isActive ? '🟢' : '⚪';
+    return [{ text: `${icon} ${s.name}`.slice(0, 60), callback_data: `a:sd:${group.id}:${s.id}` }];
+  });
+  keyboard.push([{ text: t(lang, 'adm_sec_add'), callback_data: `a:sn:${group.id}:${room.id}` }]);
+  keyboard.push([
+    { text: t(lang, 'adm_room_rename'), callback_data: `a:rmr:${group.id}:${room.id}` },
+    { text: t(lang, 'adm_sec_toggle'), callback_data: `a:rma:${group.id}:${room.id}` },
+  ]);
+  keyboard.push([
+    { text: t(lang, 'adm_sec_up'), callback_data: `a:rmu:${group.id}:${room.id}` },
+    { text: t(lang, 'adm_sec_down'), callback_data: `a:rmv:${group.id}:${room.id}` },
+  ]);
+  keyboard.push([{ text: t(lang, 'adm_room_delete'), callback_data: `a:rmx:${group.id}:${room.id}` }]);
+  keyboard.push(backRow(lang, `a:s:${group.id}`));
+
+  await sendOrEditMessage(chatId, messageId, text, { reply_markup: { inline_keyboard: keyboard } });
+}
+
 async function renderSectionDetail(chatId, group, sectionId, messageId) {
   const lang = group.lang || 'en';
   const sec = await getSectionById(sectionId);
   if (!sec || sec.groupId !== group.id) {
-    return renderSectionsMenu(chatId, group, messageId);
+    return renderRoomsMenu(chatId, group, messageId);
   }
-  const tasksList = Array.isArray(sec.tasks) && sec.tasks.length > 0
-    ? sec.tasks.map((tk) => `• ${escHtml(tk)}`).join('\n')
-    : t(lang, 'adm_sec_tasks_empty');
+  const parentRoom = sec.roomId != null ? await getRoomById(sec.roomId) : null;
 
   const text = t(lang, 'adm_sec_detail', {
+    room: parentRoom ? escHtml(parentRoom.name) : t(lang, 'none'),
     name: escHtml(sec.name),
     active: sec.isActive ? t(lang, 'yes') : t(lang, 'no'),
-    people: sec.peopleNeeded,
-    tasks: tasksList,
   });
 
   const keyboard = [
     [
       { text: t(lang, 'adm_sec_rename'), callback_data: `a:sr:${group.id}:${sec.id}` },
-      { text: t(lang, 'adm_sec_edit_tasks'), callback_data: `a:st:${group.id}:${sec.id}` },
-    ],
-    [
-      { text: t(lang, 'adm_sec_people_minus'), callback_data: `a:sm:${group.id}:${sec.id}` },
-      { text: t(lang, 'adm_sec_people_plus'), callback_data: `a:sp:${group.id}:${sec.id}` },
+      { text: t(lang, 'adm_sec_toggle'), callback_data: `a:sa:${group.id}:${sec.id}` },
     ],
     [
       { text: t(lang, 'adm_sec_up'), callback_data: `a:su:${group.id}:${sec.id}` },
       { text: t(lang, 'adm_sec_down'), callback_data: `a:sv:${group.id}:${sec.id}` },
     ],
-    [
-      { text: t(lang, 'adm_sec_toggle'), callback_data: `a:sa:${group.id}:${sec.id}` },
-      { text: t(lang, 'adm_sec_delete'), callback_data: `a:sx:${group.id}:${sec.id}` },
-    ],
-    backRow(lang, `a:s:${group.id}`),
+    [{ text: t(lang, 'adm_sec_delete'), callback_data: `a:sx:${group.id}:${sec.id}` }],
+    backRow(lang, sec.roomId != null ? `a:rmd:${group.id}:${sec.roomId}` : `a:s:${group.id}`),
   ];
 
   await sendOrEditMessage(chatId, messageId, text, { reply_markup: { inline_keyboard: keyboard } });
@@ -1030,6 +1123,8 @@ async function renderSpecialsMenu(chatId, group, messageId) {
   const lang = group.lang || 'en';
   const list = await listSpecialCleanings(group.id, true);
   const secs = await listSections(group.id, false);
+  const roomList = await listRooms(group.id, false);
+  const roomById = new Map(roomList.map((r) => [r.id, r]));
   const secById = new Map(secs.map((s) => [s.id, s]));
   const resById = await getResidentsMap(group.id);
 
@@ -1038,9 +1133,13 @@ async function renderSpecialsMenu(chatId, group, messageId) {
 
   const keyboard = [];
   for (const sp of list) {
-    const target = sp.attachSectionId && secById.has(sp.attachSectionId)
-      ? t(lang, 'adm_sp_attached', { name: secById.get(sp.attachSectionId).name })
-      : t(lang, 'adm_sp_standalone');
+    let target = t(lang, 'adm_sp_standalone');
+    if (sp.attachSectionId && secById.has(sp.attachSectionId)) {
+      const sec = secById.get(sp.attachSectionId);
+      const rm = sec.roomId != null ? roomById.get(sec.roomId) : null;
+      const label = rm ? `${rm.name} — ${sec.name}` : sec.name;
+      target = t(lang, 'adm_sp_attached', { name: label });
+    }
     const rep = sp.repeatEveryCycles
       ? t(lang, 'adm_sp_repeat', { n: sp.repeatEveryCycles, due: sp.cyclesUntilDue })
       : t(lang, 'adm_sp_oneoff');
@@ -1234,55 +1333,38 @@ export async function handleDmWizardInput(message, state) {
     return;
   }
 
-  if (state.step === 'sec_add_name') {
-    state.name = text.slice(0, 80);
-    state.step = 'sec_add_tasks';
-    await kv.set(dmStateKey(userId), state, { ttl: DM_STATE_TTL_SEC });
-    await api.sendMessage({
-      chat_id: chatId,
-      text: t(lang, 'adm_wiz_sec_tasks'),
-      parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:s:${group.id}`)] },
-    });
-    return;
-  }
-
-  if (state.step === 'sec_add_tasks') {
-    state.tasks = text === '-' ? [] : text.split('\n').map((s) => s.trim()).filter(Boolean);
-    state.step = 'sec_add_people';
-    await kv.set(dmStateKey(userId), state, { ttl: DM_STATE_TTL_SEC });
-    await api.sendMessage({
-      chat_id: chatId,
-      text: t(lang, 'adm_wiz_sec_people'),
-      parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:s:${group.id}`)] },
-    });
-    return;
-  }
-
-  if (state.step === 'sec_add_people') {
+  if (state.step === 'room_add_name') {
     await kv.delete(dmStateKey(userId));
-    const peopleNeeded = Math.max(1, Math.min(20, parseInt(text, 10) || 1));
+    const room = await createRoom(group.id, { name: text });
+    await renderRoomDetail(chatId, group, room.id, null);
+    return;
+  }
+
+  if (state.step === 'room_rename') {
+    await kv.delete(dmStateKey(userId));
+    await updateRoom(state.roomId, { name: text });
+    await renderRoomDetail(chatId, group, state.roomId, null);
+    return;
+  }
+
+  if (state.step === 'sec_add_name') {
+    await kv.delete(dmStateKey(userId));
+    const roomId = state.roomId ?? null;
     await createSection(group.id, {
-      name: state.name,
-      tasks: state.tasks || [],
-      peopleNeeded,
+      roomId,
+      name: text,
     });
-    await renderSectionsMenu(chatId, group, null);
+    if (roomId != null) {
+      await renderRoomDetail(chatId, group, roomId, null);
+    } else {
+      await renderRoomsMenu(chatId, group, null);
+    }
     return;
   }
 
   if (state.step === 'sec_rename') {
     await kv.delete(dmStateKey(userId));
     await updateSection(state.sectionId, { name: text });
-    await renderSectionDetail(chatId, group, state.sectionId, null);
-    return;
-  }
-
-  if (state.step === 'sec_edit_tasks') {
-    await kv.delete(dmStateKey(userId));
-    const tasks = text === '-' ? [] : text.split('\n').map((s) => s.trim()).filter(Boolean);
-    await updateSection(state.sectionId, { tasks });
     await renderSectionDetail(chatId, group, state.sectionId, null);
     return;
   }
@@ -1309,11 +1391,11 @@ export async function handleDmWizardInput(message, state) {
     state.title = text.slice(0, 100);
     state.step = 'sp_pick_target';
     await kv.set(dmStateKey(userId), state, { ttl: DM_STATE_TTL_SEC });
-    const secs = await listSections(group.id, true);
+    const secs = await listActiveSectionsWithRooms(group.id);
     const keyboard = [
       [{ text: `✨ ${t(lang, 'adm_sp_standalone')}`, callback_data: `a:qa:${group.id}:0` }],
       ...secs.map((s) => [
-        { text: `📎 ${s.name}`, callback_data: `a:qa:${group.id}:${s.id}` },
+        { text: `📎 ${s.roomName ? `${s.roomName} — ${s.name}` : s.name}`.slice(0, 60), callback_data: `a:qa:${group.id}:${s.id}` },
       ]),
       cancelRow(lang, group.id, `a:q:${group.id}`),
     ];
