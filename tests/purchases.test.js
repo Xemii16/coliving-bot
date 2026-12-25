@@ -193,4 +193,16 @@ test('buyer can suggest a specific roommate from DM to compensate from joint fun
   );
   cur = await getPurchaseById(p.id);
   assert.equal(cur.reimburseStatus, 'compensated');
+
+  // Tapping Suggest Person (p:sp) in group sends picker to DM, NOT editing group card
+  const editsBefore = getApiCalls('editMessageText').filter((c) => c.params.chat_id === -1002).length;
+  await handlePurchaseCallback(
+    { id: 'c5', from: { id: 201, first_name: 'Bob' }, message: { chat: { id: -1002, type: 'supergroup' }, message_id: p.groupMessageId } },
+    ['p', 'sp', String(p.id)],
+  );
+  assert.equal(
+    getApiCalls('editMessageText').filter((c) => c.params.chat_id === -1002).length,
+    editsBefore,
+  );
+  assert.ok(getApiCalls('sendMessage').some((c) => c.params.chat_id === 201 && c.params.reply_markup?.inline_keyboard?.length > 0));
 });

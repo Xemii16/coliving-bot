@@ -28,6 +28,7 @@ import {
   safeAnswerCallback,
   sendGroupMessageWithMigration,
   sendOrEditMessage,
+  trySendDm,
 } from './formatters.js';
 import { groupPromptKey } from './groupActions.js';
 import { refreshScheduleMessage } from './scheduleEngine.js';
@@ -160,6 +161,55 @@ export async function triggerDuePurchaseRulesByTime(group, nowSec = nowUnix()) {
     await updatePurchaseRule(rule.id, { nextDueAt: nextDue });
   }
   return created;
+}
+
+export async function sendPurchasesListToDm(tgUserId, group) {
+  const pending = await listPurchases(group.id, 'pending');
+  const unpaid = await listUnpaidReimbursements(group.id);
+  const residentsById = await getResidentsMap(group.id);
+  const lang = group.lang || 'en';
+
+  if (pending.length === 0 && unpaid.length === 0) {
+    return await trySendDm(tgUserId, t(lang, 'purchase_list_empty'));
+  }
+
+  const lines = [t(lang, 'purchase_list_header'), `<i>${escHtml(group.title)}</i>`, ''];
+  const keyboard = [];
+
+  for (const p of pending) {
+    const assignee = p.assignedResidentId
+      ? mentionResident(residentsById.get(p.assignedResidentId))
+      : `<i>${escHtml(t(lang, 'assign_open'))}</i>`;
+    const tag = p.scheduleForNextCycle ? ' <i>(next cycle)</i>' : '';
+    lines.push(`• <b>${escHtml(p.itemName)}</b> — ${assignee}${tag}`);
+    const row = [];
+    if (!p.assignedResidentId || p.assignMode === 'open') {
+      row.push({ text: `${t(lang, 'btn_claim_purchase')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:cl:${p.id}` });
+    }
+    row.push({ text: `${t(lang, 'btn_mark_bought')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:bg:${p.id}` });
+    keyboard.push(row);
+  }
+
+  if (unpaid.length > 0) {
+    lines.push('');
+    lines.push(t(lang, 'purchase_unpaid_header'));
+    for (const p of unpaid) {
+      const buyer = mentionResident(residentsById.get(p.boughtByResidentId ?? p.assignedResidentId));
+      const payer = p.reimbursePayerResidentId
+        ? mentionResident(residentsById.get(p.reimbursePayerResidentId))
+        : escHtml(t(lang, 'purchase_reimb_payer_any'));
+      lines.push(
+        `• <b>${escHtml(p.itemName)}</b>: ${p.costAmount ?? '?'} ${escHtml(p.currency || group.currency)} (${buyer} → ${payer})`,
+      );
+      keyboard.push([
+        { text: `${t(lang, 'btn_mark_compensated')} · ${p.itemName.slice(0, 16)}`, callback_data: `p:pd:${p.id}` },
+      ]);
+    }
+  }
+
+  return await trySendDm(tgUserId, lines.join('\n'), {
+    reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
+  });
 }
 
 export async function postPurchasesList(group) {
@@ -350,16 +400,29 @@ export async function handlePurchaseCallback(cb, parts) {
       { text: t(lang, 'purchase_reimb_payer_any'), callback_data: `p:rf:${purchase.id}` },
     ]);
 
-    await safeAnswerCallback(cb.id);
     const text = t(lang, 'purchase_pick_payer', {
       buyer: mentionResident(buyer),
       item: escHtml(purchase.itemName),
       amount: purchase.costAmount ?? '?',
       currency: escHtml(purchase.currency || group.currency),
     });
-    await sendOrEditMessage(chatId, cb.message?.message_id, text, {
-      reply_markup: { inline_keyboard: keyboard },
-    });
+
+    const isPrivate = cb.message?.chat?.type === 'private';
+    if (isPrivate) {
+      await safeAnswerCallback(cb.id);
+      await sendOrEditMessage(chatId, cb.message?.message_id, text, {
+        reply_markup: { inline_keyboard: keyboard },
+      });
+    } else {
+      const dm = await trySendDm(user.id, text, {
+        reply_markup: { inline_keyboard: keyboard },
+      });
+      if (!dm.ok) {
+        const bot = (await getBotUsername()) || 'bot';
+        return safeAnswerCallback(cb.id, t(lang, 'dm_start_required_alert', { bot }), true);
+      }
+      await safeAnswerCallback(cb.id, t(lang, 'dm_sent_payer'), false);
+    }
     return;
   }
 

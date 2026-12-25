@@ -1,18 +1,21 @@
 import { api, kv } from 'sdk';
 import { t } from './i18n.js';
-import { isGroupAdmin } from './auth.js';
+import { isGroupAdmin, getBotUsername } from './auth.js';
 import {
   nowUnix,
   getGroupById,
+  listResidents,
   getResidentById,
   getResidentByTgUser,
   enrollResident,
   listActiveResidents,
   getResidentsMap,
+  getActiveCycle,
   getCycleById,
   getAssignmentById,
   listCycleAssignments,
   updateAssignment,
+  listPurchases,
   getSwapRequestById,
   createSwapRequest,
   updateSwapRequest,
@@ -25,13 +28,101 @@ import {
   safeAnswerCallback,
   sendGroupMessageWithMigration,
   sendOrEditMessage,
+  trySendDm,
 } from './formatters.js';
 import { refreshScheduleMessage } from './scheduleEngine.js';
 
-const PROMPT_TTL_SEC = 900;
+const DM_PHOTO_TTL_SEC = 1800;
 
 export function groupPromptKey(chatId, tgUserId) {
   return `prompt:${chatId}:${tgUserId}`;
+}
+
+export function dmPhotoPromptKey(tgUserId) {
+  return `photo_dm:${tgUserId}`;
+}
+
+async function dmStartAlertText(lang) {
+  const bot = (await getBotUsername()) || 'bot';
+  return t(lang, 'dm_start_required_alert', { bot });
+}
+
+export async function sendMyTasksToDm(tgUserId, group) {
+  const lang = group.lang || 'en';
+  const resident = await getResidentByTgUser(group.id, tgUserId);
+  if (!resident) {
+    return await trySendDm(tgUserId, t(lang, 'my_empty'));
+  }
+
+  const cycle = await getActiveCycle(group.id);
+  const myCleaning = cycle
+    ? (await listCycleAssignments(cycle.id)).filter(
+        (a) => !a.isRest && a.residentId === resident.id,
+      )
+    : [];
+  const myPurchases = (await listPurchases(group.id, 'pending')).filter(
+    (p) => p.assignedResidentId === resident.id,
+  );
+
+  if (myCleaning.length === 0 && myPurchases.length === 0) {
+    return await trySendDm(tgUserId, t(lang, 'my_empty'));
+  }
+
+  const lines = [t(lang, 'my_header'), `<i>${escHtml(group.title)}</i>`, ''];
+  const keyboard = [];
+  if (myCleaning.length > 0) {
+    lines.push(t(lang, 'my_cleaning_header'));
+    for (const a of myCleaning) {
+      lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(a.sectionName)}</b>`);
+      if (a.status !== 'done') {
+        keyboard.push([
+          { text: `${t(lang, 'btn_mark_done')} · ${a.sectionName.slice(0, 18)}`, callback_data: `g:dn:${a.id}` },
+          { text: t(lang, 'btn_attach_photo'), callback_data: `g:ph:${a.id}` },
+        ]);
+      }
+    }
+    lines.push('');
+  }
+  if (myPurchases.length > 0) {
+    lines.push(t(lang, 'my_purchases_header'));
+    for (const p of myPurchases) {
+      lines.push(`🛒 <b>${escHtml(p.itemName)}</b>`);
+      keyboard.push([
+        { text: `${t(lang, 'btn_mark_bought')} · ${p.itemName.slice(0, 18)}`, callback_data: `p:bg:${p.id}` },
+      ]);
+    }
+  }
+
+  return await trySendDm(tgUserId, lines.join('\n').trim(), {
+    reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
+  });
+}
+
+async function notifyAdminsForReview(group, text, replyMarkup) {
+  const adminTgIds = new Set();
+  try {
+    const admins = await api.getChatAdministrators({ chat_id: group.chatId });
+    if (Array.isArray(admins)) {
+      for (const m of admins) {
+        if (m?.user && !m.user.is_bot) adminTgIds.add(m.user.id);
+      }
+    }
+  } catch {
+    // ignore if unavailable
+  }
+  const allResidents = await listResidents(group.id);
+  for (const r of allResidents) {
+    if (r.isBotAdmin && r.tgUserId && r.status !== 'removed') {
+      adminTgIds.add(r.tgUserId);
+    }
+  }
+
+  let delivered = 0;
+  for (const adminId of adminTgIds) {
+    const res = await trySendDm(adminId, text, { reply_markup: replyMarkup });
+    if (res.ok) delivered += 1;
+  }
+  return delivered > 0;
 }
 
 export async function handleGroupCallback(cb, parts) {
@@ -49,10 +140,6 @@ export async function handleGroupCallback(cb, parts) {
     }
     const enrolled = await enrollResident(group.id, user);
     await safeAnswerCallback(cb.id, t(group.lang, 'join_success', { name: formatResidentLabel(enrolled) }), false);
-    await sendGroupMessageWithMigration(
-      group,
-      t(group.lang, 'join_success', { name: mentionResident(enrolled) }),
-    );
     return;
   }
 
@@ -70,8 +157,7 @@ export async function handleGroupCallback(cb, parts) {
       return safeAnswerCallback(cb.id, t(group.lang, 'my_empty').replace(/<[^>]+>/g, ''), true);
     }
 
-    await safeAnswerCallback(cb.id);
-    const lines = [t(group.lang, 'my_header'), ''];
+    const lines = [t(group.lang, 'my_header'), `<i>${escHtml(group.title)}</i>`, ''];
     const keyboard = [];
     for (const a of assignments) {
       lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(a.sectionName)}</b>`);
@@ -82,9 +168,13 @@ export async function handleGroupCallback(cb, parts) {
         ]);
       }
     }
-    await sendGroupMessageWithMigration(group, lines.join('\n'), {
+    const dm = await trySendDm(user.id, lines.join('\n'), {
       reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
     });
+    if (!dm.ok) {
+      return safeAnswerCallback(cb.id, await dmStartAlertText(group.lang), true);
+    }
+    await safeAnswerCallback(cb.id, t(group.lang, 'dm_sent_my'), false);
     return;
   }
 
@@ -103,17 +193,23 @@ export async function handleGroupCallback(cb, parts) {
 
     // Photo required mode (admin override always bypasses)
     if (group.verifyMode === 'photo_required' && !isAdmin && !asgn.proofPhotoFileId) {
-      await safeAnswerCallback(cb.id);
       await kv.set(
-        groupPromptKey(group.chatId, user.id),
+        dmPhotoPromptKey(user.id),
         { type: 'proof_photo', groupId: group.id, assignmentId: asgn.id },
-        { ttl: PROMPT_TTL_SEC },
+        { ttl: DM_PHOTO_TTL_SEC },
       );
-      await sendGroupMessageWithMigration(
-        group,
-        t(group.lang, 'photo_required_prompt', { section: escHtml(asgn.sectionName) }),
-        { reply_markup: { force_reply: true, selective: true } },
+      const dm = await trySendDm(
+        user.id,
+        t(group.lang, 'photo_required_prompt_dm', {
+          title: escHtml(group.title),
+          section: escHtml(asgn.sectionName),
+        }),
       );
+      if (!dm.ok) {
+        await kv.delete(dmPhotoPromptKey(user.id));
+        return safeAnswerCallback(cb.id, await dmStartAlertText(group.lang), true);
+      }
+      await safeAnswerCallback(cb.id, t(group.lang, 'dm_sent_photo'), false);
       return;
     }
 
@@ -124,22 +220,32 @@ export async function handleGroupCallback(cb, parts) {
         completedByTgId: user.id,
         completedByAdmin: false,
       });
-      await safeAnswerCallback(cb.id, t(group.lang, 'task_marked_review', { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
-      await sendGroupMessageWithMigration(
-        group,
-        t(group.lang, 'review_request_msg', {
-          name: mentionResident(resident),
-          section: escHtml(asgn.sectionName),
-        }),
-        {
-          reply_markup: {
-            inline_keyboard: [[
-              { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
-              { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
-            ]],
-          },
-        },
+      const reviewText = t(group.lang, 'review_request_msg', {
+        name: mentionResident(resident),
+        section: escHtml(asgn.sectionName),
+      });
+      const reviewMarkup = {
+        inline_keyboard: [[
+          { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
+          { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
+        ]],
+      };
+      const reachedAdmin = await notifyAdminsForReview(group, reviewText, reviewMarkup);
+      if (!reachedAdmin) {
+        await sendGroupMessageWithMigration(group, reviewText, { reply_markup: reviewMarkup });
+      }
+      await safeAnswerCallback(
+        cb.id,
+        t(group.lang, 'task_marked_review', { section: asgn.sectionName }).replace(/<[^>]+>/g, ''),
+        false,
       );
+      if (cb.message?.chat?.type === 'private' && cb.message?.message_id) {
+        await sendOrEditMessage(
+          chatId,
+          cb.message.message_id,
+          t(group.lang, 'task_marked_review', { section: escHtml(asgn.sectionName) }),
+        );
+      }
       await refreshScheduleMessage(asgn.cycleId);
       return;
     }
@@ -153,6 +259,13 @@ export async function handleGroupCallback(cb, parts) {
     });
     const msgKey = byAdmin ? 'task_marked_done_admin' : 'task_marked_done';
     await safeAnswerCallback(cb.id, t(group.lang, msgKey, { section: asgn.sectionName }).replace(/<[^>]+>/g, ''), false);
+    if (cb.message?.chat?.type === 'private' && cb.message?.message_id) {
+      await sendOrEditMessage(
+        chatId,
+        cb.message.message_id,
+        t(group.lang, msgKey, { section: escHtml(asgn.sectionName) }),
+      );
+    }
     await refreshScheduleMessage(asgn.cycleId);
     return;
   }
@@ -167,17 +280,23 @@ export async function handleGroupCallback(cb, parts) {
     if (resident?.tgUserId !== user.id && !isAdmin) {
       return safeAnswerCallback(cb.id, t(group.lang, 'task_not_yours'), true);
     }
-    await safeAnswerCallback(cb.id);
     await kv.set(
-      groupPromptKey(group.chatId, user.id),
+      dmPhotoPromptKey(user.id),
       { type: 'proof_photo', groupId: group.id, assignmentId: asgn.id },
-      { ttl: PROMPT_TTL_SEC },
+      { ttl: DM_PHOTO_TTL_SEC },
     );
-    await sendGroupMessageWithMigration(
-      group,
-      t(group.lang, 'photo_prompt', { section: escHtml(asgn.sectionName) }),
-      { reply_markup: { force_reply: true, selective: true } },
+    const dm = await trySendDm(
+      user.id,
+      t(group.lang, 'photo_prompt_dm', {
+        title: escHtml(group.title),
+        section: escHtml(asgn.sectionName),
+      }),
     );
+    if (!dm.ok) {
+      await kv.delete(dmPhotoPromptKey(user.id));
+      return safeAnswerCallback(cb.id, await dmStartAlertText(group.lang), true);
+    }
+    await safeAnswerCallback(cb.id, t(group.lang, 'dm_sent_photo'), false);
     return;
   }
 
@@ -209,7 +328,7 @@ export async function handleGroupCallback(cb, parts) {
     return;
   }
 
-  // Admin check-off panel (in group)
+  // Admin check-off panel (sent privately to admin's DM)
   if (action === 'ao') {
     const cycleId = Number(parts[2]);
     const cycle = await getCycleById(cycleId);
@@ -218,9 +337,12 @@ export async function handleGroupCallback(cb, parts) {
     if (!(await isGroupAdmin(group, user.id))) {
       return safeAnswerCallback(cb.id, t(group.lang, 'not_admin'), true);
     }
-    await safeAnswerCallback(cb.id);
     const { text, replyMarkup } = await buildAdminCheckoffMessage(group, cycle);
-    await sendGroupMessageWithMigration(group, text, { reply_markup: replyMarkup });
+    const dm = await trySendDm(user.id, text, { reply_markup: replyMarkup });
+    if (!dm.ok) {
+      return safeAnswerCallback(cb.id, await dmStartAlertText(group.lang), true);
+    }
+    await safeAnswerCallback(cb.id, t(group.lang, 'dm_sent_checkoff'), false);
     return;
   }
 
@@ -251,7 +373,7 @@ export async function handleGroupCallback(cb, parts) {
     return;
   }
 
-  // Duty Swap flow
+  // Duty Swap flow (sent privately to requester's DM)
   if (action === 'sw') {
     const cycleId = Number(parts[2]);
     const cycle = await getCycleById(cycleId);
@@ -268,19 +390,22 @@ export async function handleGroupCallback(cb, parts) {
       return safeAnswerCallback(cb.id, t(group.lang, 'swap_no_tasks'), true);
     }
 
-    await safeAnswerCallback(cb.id);
+    let dm;
     if (myPending.length === 1) {
       const { text, replyMarkup } = await buildSwapTargetPicker(group, cycle, myPending[0]);
-      await sendGroupMessageWithMigration(group, text, { reply_markup: replyMarkup });
-      return;
+      dm = await trySendDm(user.id, text, { reply_markup: replyMarkup });
+    } else {
+      const keyboard = myPending.map((a) => [
+        { text: `${a.sectionName}`, callback_data: `g:sf:${a.id}` },
+      ]);
+      dm = await trySendDm(user.id, t(group.lang, 'swap_pick_from'), {
+        reply_markup: { inline_keyboard: keyboard },
+      });
     }
-
-    const keyboard = myPending.map((a) => [
-      { text: `${a.sectionName}`, callback_data: `g:sf:${a.id}` },
-    ]);
-    await sendGroupMessageWithMigration(group, t(group.lang, 'swap_pick_from'), {
-      reply_markup: { inline_keyboard: keyboard },
-    });
+    if (!dm.ok) {
+      return safeAnswerCallback(cb.id, await dmStartAlertText(group.lang), true);
+    }
+    await safeAnswerCallback(cb.id, t(group.lang, 'dm_sent_swap'), false);
     return;
   }
 
@@ -331,24 +456,50 @@ export async function handleGroupCallback(cb, parts) {
       ? t(group.lang, 'swap_target_section_part', { targetSection: escHtml(targetAsgn.sectionName) })
       : t(group.lang, 'swap_cover_part');
 
-    const text = t(group.lang, 'swap_request_msg', {
-      from: mentionResident(fromRes),
-      section: escHtml(fromAsgn.sectionName),
-      to: mentionResident(toRes),
-      targetSection: targetPart,
-    });
+    const swapButtons = {
+      inline_keyboard: [[
+        { text: t(group.lang, 'btn_accept_swap'), callback_data: `g:sa:${swap.id}` },
+        { text: t(group.lang, 'btn_decline_swap'), callback_data: `g:sd:${swap.id}` },
+      ]],
+    };
 
     await safeAnswerCallback(cb.id);
-    const sent = await sendOrEditMessage(chatId, cb.message?.message_id, text, {
-      reply_markup: {
-        inline_keyboard: [[
-          { text: t(group.lang, 'btn_accept_swap'), callback_data: `g:sa:${swap.id}` },
-          { text: t(group.lang, 'btn_decline_swap'), callback_data: `g:sd:${swap.id}` },
-        ]],
-      },
-    });
+
+    // Try sending swap request privately to target's DM first
+    let sent = null;
+    if (toRes.tgUserId) {
+      const dmText = t(group.lang, 'swap_request_dm_header', {
+        title: escHtml(group.title),
+        from: mentionResident(fromRes),
+        section: escHtml(fromAsgn.sectionName),
+        targetSection: targetPart,
+      });
+      const dmRes = await trySendDm(toRes.tgUserId, dmText, { reply_markup: swapButtons });
+      if (dmRes.ok) {
+        sent = dmRes.message;
+      }
+    }
+
+    // Fallback to group only if target has no Telegram ID or hasn't started bot DM
+    if (!sent) {
+      const groupText = t(group.lang, 'swap_request_msg', {
+        from: mentionResident(fromRes),
+        section: escHtml(fromAsgn.sectionName),
+        to: mentionResident(toRes),
+        targetSection: targetPart,
+      });
+      sent = await sendGroupMessageWithMigration(group, groupText, { reply_markup: swapButtons });
+    }
+
     if (sent?.message_id) {
       await updateSwapRequest(swap.id, { messageId: sent.message_id });
+    }
+    if (cb.message?.message_id) {
+      await sendOrEditMessage(
+        chatId,
+        cb.message.message_id,
+        t(group.lang, 'swap_sent_to_target', { to: mentionResident(toRes) }),
+      );
     }
     return;
   }
@@ -378,11 +529,11 @@ export async function handleGroupCallback(cb, parts) {
     if (action === 'sd') {
       await updateSwapRequest(swap.id, { status: 'declined' });
       await safeAnswerCallback(cb.id);
-      await sendOrEditMessage(
-        chatId,
-        cb.message?.message_id,
-        t(group.lang, 'swap_declined_msg', { to: mentionResident(toRes) }),
-      );
+      const declText = t(group.lang, 'swap_declined_msg', { to: mentionResident(toRes) });
+      await sendOrEditMessage(chatId, cb.message?.message_id, declText);
+      if (cb.message?.chat?.type === 'private' && fromRes?.tgUserId) {
+        await trySendDm(fromRes.tgUserId, declText);
+      }
       return;
     }
 
@@ -407,14 +558,14 @@ export async function handleGroupCallback(cb, parts) {
 
     await updateSwapRequest(swap.id, { status: 'accepted' });
     await safeAnswerCallback(cb.id);
-    await sendOrEditMessage(
-      chatId,
-      cb.message?.message_id,
-      t(group.lang, 'swap_accepted_msg', {
-        from: mentionResident(fromRes),
-        to: mentionResident(toRes),
-      }),
-    );
+    const accText = t(group.lang, 'swap_accepted_msg', {
+      from: mentionResident(fromRes),
+      to: mentionResident(toRes),
+    });
+    await sendOrEditMessage(chatId, cb.message?.message_id, accText);
+    if (cb.message?.chat?.type === 'private' && fromRes?.tgUserId) {
+      await trySendDm(fromRes.tgUserId, accText);
+    }
     await refreshScheduleMessage(swap.cycleId);
     return;
   }
@@ -484,15 +635,21 @@ async function buildSwapTargetPicker(group, cycle, fromAsgn) {
 }
 
 export async function handleProofPhotoInput(message, promptState) {
+  const isPrivate = message.chat?.type === 'private';
+  const promptKey = isPrivate
+    ? dmPhotoPromptKey(message.from.id)
+    : groupPromptKey(message.chat.id, message.from.id);
+
   const photos = message.photo;
   if (!Array.isArray(photos) || photos.length === 0) return false;
   const bestPhoto = photos[photos.length - 1];
   const asgn = await getAssignmentById(promptState.assignmentId);
   if (!asgn) {
-    await kv.delete(groupPromptKey(message.chat.id, message.from.id));
+    await kv.delete(promptKey);
     return true;
   }
   const group = await getGroupById(asgn.groupId);
+  const resident = await getResidentById(asgn.residentId);
   const isAdmin = await isGroupAdmin(group, message.from.id);
   const needsReview = group.verifyMode === 'admin_approve' && !isAdmin;
 
@@ -504,26 +661,34 @@ export async function handleProofPhotoInput(message, promptState) {
     completedByAdmin: false,
   });
 
-  await kv.delete(groupPromptKey(message.chat.id, message.from.id));
+  await kv.delete(promptKey);
 
   const replyText = t(group.lang, needsReview ? 'photo_saved_review' : 'photo_saved_done', {
     section: escHtml(asgn.sectionName),
   });
-  const replyMarkup = needsReview
-    ? {
-        inline_keyboard: [[
-          { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
-          { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
-        ]],
-      }
-    : undefined;
+
+  if (needsReview) {
+    const reviewText = t(group.lang, 'review_request_msg', {
+      name: mentionResident(resident),
+      section: escHtml(asgn.sectionName),
+    });
+    const reviewMarkup = {
+      inline_keyboard: [[
+        { text: t(group.lang, 'btn_approve'), callback_data: `g:ap:${asgn.id}` },
+        { text: t(group.lang, 'btn_redo'), callback_data: `g:rd:${asgn.id}` },
+      ]],
+    };
+    const reachedAdmin = await notifyAdminsForReview(group, reviewText, reviewMarkup);
+    if (!reachedAdmin) {
+      await sendGroupMessageWithMigration(group, reviewText, { reply_markup: reviewMarkup });
+    }
+  }
 
   await api.sendMessage({
     chat_id: message.chat.id,
     reply_to_message_id: message.message_id,
     text: replyText,
     parse_mode: 'HTML',
-    reply_markup: replyMarkup,
   });
 
   await refreshScheduleMessage(asgn.cycleId);

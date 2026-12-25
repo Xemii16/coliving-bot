@@ -1,31 +1,34 @@
 import { api, kv } from 'sdk';
 import { t } from '../lib/i18n.js';
-import { isGroupAdmin, syncTelegramAdmins, buildAdminDeepLink } from '../lib/auth.js';
+import { isGroupAdmin, syncTelegramAdmins, getBotUsername } from '../lib/auth.js';
 import {
   ensureGroup,
+  getGroupById,
   upsertDiscoveredResident,
   enrollResident,
   getResidentByTgUser,
   updateResident,
-  getActiveCycle,
-  listCycleAssignments,
-  listPurchases,
   getGroupStats,
 } from '../lib/dbHelpers.js';
 import {
-  escHtml,
   mentionResident,
-  assignmentStatusIcon,
   sendGroupMessageWithMigration,
   renderStatsMessage,
+  trySendDm,
+  sendDmStartFallbackInGroup,
 } from '../lib/formatters.js';
 import { postCurrentSchedule } from '../lib/scheduleEngine.js';
-import { groupPromptKey, handleProofPhotoInput } from '../lib/groupActions.js';
+import {
+  groupPromptKey,
+  dmPhotoPromptKey,
+  sendMyTasksToDm,
+  handleProofPhotoInput,
+} from '../lib/groupActions.js';
 import {
   dmCostPromptKey,
   startPurchaseCostInDm,
   createAndPostPurchase,
-  postPurchasesList,
+  sendPurchasesListToDm,
   handlePurchaseCostReply,
 } from '../lib/purchaseEngine.js';
 import {
@@ -59,6 +62,7 @@ export default async function (message, _ctx) {
     if (parsed?.cmd === 'start') {
       await kv.delete(dmStateKey(user.id));
       await kv.delete(dmCostPromptKey(user.id));
+      await kv.delete(dmPhotoPromptKey(user.id));
       if (parsed.args.startsWith('admin_')) {
         const targetChatId = Number(parsed.args.slice('admin_'.length));
         if (Number.isFinite(targetChatId)) {
@@ -73,6 +77,33 @@ export default async function (message, _ctx) {
           return;
         }
       }
+      if (parsed.args.startsWith('my_')) {
+        const group = await getGroupById(Number(parsed.args.slice('my_'.length)));
+        if (group) {
+          await sendMyTasksToDm(user.id, group);
+          return;
+        }
+      }
+      if (parsed.args.startsWith('purchases_')) {
+        const group = await getGroupById(Number(parsed.args.slice('purchases_'.length)));
+        if (group) {
+          await sendPurchasesListToDm(user.id, group);
+          return;
+        }
+      }
+      if (parsed.args.startsWith('stats_')) {
+        const group = await getGroupById(Number(parsed.args.slice('stats_'.length)));
+        if (group) {
+          const stats = await getGroupStats(group.id);
+          await trySendDm(user.id, renderStatsMessage(group, stats));
+          return;
+        }
+      }
+      if (parsed.args.startsWith('help_')) {
+        const group = await getGroupById(Number(parsed.args.slice('help_'.length)));
+        await trySendDm(user.id, t(group?.lang || 'en', 'help_text'));
+        return;
+      }
       await api.sendMessage({
         chat_id: chat.id,
         text: t('en', 'welcome_dm'),
@@ -85,6 +116,7 @@ export default async function (message, _ctx) {
     if (parsed?.cmd === 'admin') {
       await kv.delete(dmStateKey(user.id));
       await kv.delete(dmCostPromptKey(user.id));
+      await kv.delete(dmPhotoPromptKey(user.id));
       await openGroupPickerInDm(user.id);
       return;
     }
@@ -96,6 +128,23 @@ export default async function (message, _ctx) {
         parse_mode: 'HTML',
       });
       return;
+    }
+
+    const photoState = await kv.get(dmPhotoPromptKey(user.id));
+    if (photoState) {
+      if (message.text?.trim() === '/cancel') {
+        await kv.delete(dmPhotoPromptKey(user.id));
+        await api.sendMessage({
+          chat_id: chat.id,
+          reply_to_message_id: message.message_id,
+          text: t('en', 'cancelled'),
+        });
+        return;
+      }
+      if (Array.isArray(message.photo) && message.photo.length > 0) {
+        await handleProofPhotoInput(message, photoState);
+        return;
+      }
     }
 
     const costState = await kv.get(dmCostPromptKey(user.id));
@@ -182,16 +231,15 @@ export default async function (message, _ctx) {
       await syncTelegramAdmins(group);
       const isAdmin = user ? await isGroupAdmin(group, user.id) : false;
       if (!isAdmin) {
-        await sendGroupMessageWithMigration(group, t(lang, 'not_admin'));
+        if (user) await trySendDm(user.id, t(lang, 'not_admin'));
         return;
       }
-      const deepLink = await buildAdminDeepLink(group.chatId);
-      const keyboard = deepLink
-        ? { inline_keyboard: [[{ text: t(lang, 'open_admin_btn'), url: deepLink }]] }
-        : undefined;
-      await sendGroupMessageWithMigration(group, t(lang, 'open_admin_prompt'), {
-        reply_markup: keyboard,
-      });
+      try {
+        await openAdminPanelInDm(user.id, group.id);
+      } catch {
+        const bot = await getBotUsername();
+        await sendDmStartFallbackInGroup(group, bot, `admin_${group.chatId}`);
+      }
       return;
     }
 
@@ -199,17 +247,17 @@ export default async function (message, _ctx) {
       if (!user || user.is_bot) return;
       const existing = await getResidentByTgUser(group.id, user.id);
       if (existing?.status === 'active') {
-        await sendGroupMessageWithMigration(
-          group,
-          t(lang, 'join_already', { name: mentionResident(existing) }),
-        );
+        await trySendDm(user.id, t(lang, 'join_already', { name: mentionResident(existing) }));
         return;
       }
       const enrolled = await enrollResident(group.id, user);
-      await sendGroupMessageWithMigration(
-        group,
-        t(lang, 'join_success', { name: mentionResident(enrolled) }),
-      );
+      const dm = await trySendDm(user.id, t(lang, 'join_success', { name: mentionResident(enrolled) }));
+      if (!dm.ok) {
+        await sendGroupMessageWithMigration(
+          group,
+          t(lang, 'join_success', { name: mentionResident(enrolled) }),
+        );
+      }
       return;
     }
 
@@ -223,65 +271,25 @@ export default async function (message, _ctx) {
 
     case 'my': {
       if (!user) return;
-      const resident = await getResidentByTgUser(group.id, user.id);
-      if (!resident) {
-        await sendGroupMessageWithMigration(group, t(lang, 'my_empty'));
-        return;
+      const dm = await sendMyTasksToDm(user.id, group);
+      if (!dm.ok) {
+        const bot = await getBotUsername();
+        await sendDmStartFallbackInGroup(group, bot, `my_${group.id}`);
       }
-      const cycle = await getActiveCycle(group.id);
-      const myCleaning = cycle
-        ? (await listCycleAssignments(cycle.id)).filter(
-            (a) => !a.isRest && a.residentId === resident.id,
-          )
-        : [];
-      const myPurchases = (await listPurchases(group.id, 'pending')).filter(
-        (p) => p.assignedResidentId === resident.id,
-      );
-
-      if (myCleaning.length === 0 && myPurchases.length === 0) {
-        await sendGroupMessageWithMigration(group, t(lang, 'my_empty'));
-        return;
-      }
-
-      const lines = [t(lang, 'my_header'), ''];
-      const keyboard = [];
-      if (myCleaning.length > 0) {
-        lines.push(t(lang, 'my_cleaning_header'));
-        for (const a of myCleaning) {
-          lines.push(`${assignmentStatusIcon(a)} <b>${escHtml(a.sectionName)}</b>`);
-          if (a.status !== 'done') {
-            keyboard.push([
-              { text: `${t(lang, 'btn_mark_done')} · ${a.sectionName.slice(0, 18)}`, callback_data: `g:dn:${a.id}` },
-              { text: t(lang, 'btn_attach_photo'), callback_data: `g:ph:${a.id}` },
-            ]);
-          }
-        }
-        lines.push('');
-      }
-      if (myPurchases.length > 0) {
-        lines.push(t(lang, 'my_purchases_header'));
-        for (const p of myPurchases) {
-          lines.push(`🛒 <b>${escHtml(p.itemName)}</b>`);
-          keyboard.push([
-            { text: `${t(lang, 'btn_mark_bought')} · ${p.itemName.slice(0, 18)}`, callback_data: `p:bg:${p.id}` },
-          ]);
-        }
-      }
-
-      await sendGroupMessageWithMigration(group, lines.join('\n').trim(), {
-        reply_markup: keyboard.length ? { inline_keyboard: keyboard } : undefined,
-      });
       return;
     }
 
     case 'buy': {
       const isAdmin = user ? await isGroupAdmin(group, user.id) : false;
       if (!group.allowResidentPurchases && !isAdmin) {
-        await sendGroupMessageWithMigration(group, t(lang, 'purchase_disabled'));
+        if (user) await trySendDm(user.id, t(lang, 'purchase_disabled'));
         return;
       }
       if (!parsed.args) {
-        await sendGroupMessageWithMigration(group, t(lang, 'purchase_usage'));
+        const dm = user ? await trySendDm(user.id, t(lang, 'purchase_usage')) : { ok: false };
+        if (!dm.ok) {
+          await sendGroupMessageWithMigration(group, t(lang, 'purchase_usage'));
+        }
         return;
       }
       await createAndPostPurchase(group, {
@@ -293,18 +301,33 @@ export default async function (message, _ctx) {
     }
 
     case 'purchases': {
-      await postPurchasesList(group);
+      if (!user) return;
+      const dm = await sendPurchasesListToDm(user.id, group);
+      if (!dm.ok) {
+        const bot = await getBotUsername();
+        await sendDmStartFallbackInGroup(group, bot, `purchases_${group.id}`);
+      }
       return;
     }
 
     case 'stats': {
+      if (!user) return;
       const stats = await getGroupStats(group.id);
-      await sendGroupMessageWithMigration(group, renderStatsMessage(group, stats));
+      const dm = await trySendDm(user.id, renderStatsMessage(group, stats));
+      if (!dm.ok) {
+        const bot = await getBotUsername();
+        await sendDmStartFallbackInGroup(group, bot, `stats_${group.id}`);
+      }
       return;
     }
 
     case 'help': {
-      await sendGroupMessageWithMigration(group, t(lang, 'help_text'));
+      if (!user) return;
+      const dm = await trySendDm(user.id, t(lang, 'help_text'));
+      if (!dm.ok) {
+        const bot = await getBotUsername();
+        await sendDmStartFallbackInGroup(group, bot, `help_${group.id}`);
+      }
       return;
     }
 

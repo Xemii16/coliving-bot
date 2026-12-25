@@ -104,6 +104,31 @@ export async function sendGroupMessageWithMigration(group, text, extra = {}) {
   }
 }
 
+export async function trySendDm(tgUserId, text, extra = {}) {
+  if (!tgUserId) return { ok: false, error: new Error('NO_USER_ID') };
+  try {
+    const message = await api.sendMessage({
+      chat_id: tgUserId,
+      text,
+      parse_mode: 'HTML',
+      ...extra,
+    });
+    return { ok: true, message };
+  } catch (e) {
+    return { ok: false, error: e };
+  }
+}
+
+export async function sendDmStartFallbackInGroup(group, botUsername, startParam) {
+  const lang = group.lang || 'en';
+  const rows = botUsername
+    ? [[{ text: t(lang, 'dm_open_bot_btn'), url: `https://t.me/${botUsername}?start=${startParam}` }]]
+    : undefined;
+  return await sendGroupMessageWithMigration(group, t(lang, 'dm_open_bot_prompt'), {
+    reply_markup: rows ? { inline_keyboard: rows } : undefined,
+  });
+}
+
 export async function safeAnswerCallback(callbackQueryId, text = undefined, showAlert = false) {
   try {
     const params = { callback_query_id: callbackQueryId };
