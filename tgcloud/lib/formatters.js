@@ -336,6 +336,9 @@ export function buildPurchaseKeyboard(group, purchase, botUsername = null) {
     }
     row.push({ text: t(lang, 'btn_mark_bought'), callback_data: `p:bg:${purchase.id}` });
     rows.push(row);
+    rows.push([
+      { text: t(lang, 'btn_choose_buyer'), callback_data: `p:as:${purchase.id}` },
+    ]);
   } else if (purchase.status === 'bought') {
     if (typeof purchase.costAmount !== 'number' && botUsername) {
       rows.push([
@@ -347,12 +350,13 @@ export function buildPurchaseKeyboard(group, purchase, botUsername = null) {
     } else if (purchase.reimburseStatus === 'none' && typeof purchase.costAmount === 'number') {
       rows.push([
         { text: t(lang, 'btn_request_reimb'), callback_data: `p:rf:${purchase.id}` },
-        { text: t(lang, 'btn_suggest_payer'), callback_data: `p:sp:${purchase.id}` },
+      ]);
+      rows.push([
+        { text: t(lang, 'btn_no_reimb_needed'), callback_data: `p:nr:${purchase.id}` },
       ]);
     } else if (purchase.reimburseStatus === 'requested') {
       rows.push([
         { text: t(lang, 'btn_mark_compensated'), callback_data: `p:pd:${purchase.id}` },
-        { text: t(lang, 'btn_suggest_payer'), callback_data: `p:sp:${purchase.id}` },
       ]);
     }
   }

@@ -181,6 +181,9 @@ export async function sendPurchasesListToDm(tgUserId, group) {
     }
     row.push({ text: `${t(lang, 'btn_mark_bought')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:bg:${p.id}` });
     keyboard.push(row);
+    keyboard.push([
+      { text: `${t(lang, 'btn_choose_buyer')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:as:${p.id}` },
+    ]);
   }
 
   if (unpaid.length > 0) {
@@ -230,6 +233,9 @@ export async function postPurchasesList(group) {
     }
     row.push({ text: `${t(lang, 'btn_mark_bought')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:bg:${p.id}` });
     keyboard.push(row);
+    keyboard.push([
+      { text: `${t(lang, 'btn_choose_buyer')} · ${p.itemName.slice(0, 14)}`, callback_data: `p:as:${p.id}` },
+    ]);
   }
 
   if (unpaid.length > 0) {
@@ -346,57 +352,44 @@ export async function handlePurchaseCallback(cb, parts) {
     return;
   }
 
-  // Skip cost prompt
+  // Skip cost prompt / no reimbursement needed
   if (action === 'sk' || action === 'nr') {
     await kv.delete(dmCostPromptKey(user.id));
     await kv.delete(groupPromptKey(group.chatId, user.id));
+    const isPrivate = cb.message?.chat?.type === 'private';
+    if (action === 'nr' && purchase.reimburseStatus === 'none') {
+      const updated = await updatePurchase(purchase.id, { reimburseStatus: 'skipped' });
+      await refreshPurchaseCard(group, updated);
+    }
     await safeAnswerCallback(cb.id, t(lang, 'saved'), false);
-    if (cb.message?.message_id) {
+    if (isPrivate && cb.message?.message_id) {
       await sendOrEditMessage(chatId, cb.message.message_id, t(lang, 'done'));
     }
     return;
   }
 
-  // Request compensation from Joint Fund (defaulting to Treasurer)
-  if (action === 'rf') {
-    const payerId = group.treasurerResidentId ?? null;
-    const updated = await updatePurchase(purchase.id, {
-      reimburseStatus: 'requested',
-      reimbursePayerResidentId: payerId,
-      reimburseRequestedAt: nowUnix(),
-    });
-    const isPrivate = cb.message?.chat?.type === 'private';
-    await safeAnswerCallback(cb.id);
-    await sendOrUpdateReimbursementMessage(group, updated, chatId, cb.message?.message_id, {
-      fromDm: isPrivate,
-    });
-    await refreshPurchaseCard(group, updated);
-    return;
-  }
-
-  // Suggest another person to compensate from Joint Fund
-  if (action === 'sp') {
+  // Choose/reassign buyer (picker sent to DM)
+  if (action === 'as') {
+    if (purchase.status === 'bought') {
+      return safeAnswerCallback(cb.id, t(lang, 'purchase_already_bought'), true);
+    }
     const activeRes = await listActiveResidents(group.id);
-    const buyerId = purchase.boughtByResidentId ?? purchase.assignedResidentId;
-    const candidates = activeRes.filter((r) => r.id !== buyerId);
-    const residentsById = await getResidentsMap(group.id);
-    const buyer = residentsById.get(buyerId);
-
-    const keyboard = candidates.map((r) => [
+    const keyboard = activeRes.map((r) => [
       {
-        text: (r.id === group.treasurerResidentId ? `💰 ${formatResidentLabel(r)}` : formatResidentLabel(r)).slice(0, 60),
-        callback_data: `p:pp:${purchase.id}:${r.id}`,
+        text: (r.id === purchase.assignedResidentId ? `✅ ${formatResidentLabel(r)}` : formatResidentLabel(r)).slice(0, 60),
+        callback_data: `p:ab:${purchase.id}:${r.id}`,
       },
     ]);
     keyboard.push([
-      { text: t(lang, 'purchase_reimb_payer_any'), callback_data: `p:rf:${purchase.id}` },
+      { text: `🙋 ${t(lang, 'assign_open')}`, callback_data: `p:ab:${purchase.id}:0` },
+    ]);
+    keyboard.push([
+      { text: t(lang, 'cancel'), callback_data: `p:sk:${purchase.id}` },
     ]);
 
-    const text = t(lang, 'purchase_pick_payer', {
-      buyer: mentionResident(buyer),
+    const text = t(lang, 'purchase_pick_buyer', {
+      title: escHtml(group.title),
       item: escHtml(purchase.itemName),
-      amount: purchase.costAmount ?? '?',
-      currency: escHtml(purchase.currency || group.currency),
     });
 
     const isPrivate = cb.message?.chat?.type === 'private';
@@ -413,17 +406,71 @@ export async function handlePurchaseCallback(cb, parts) {
         const bot = (await getBotUsername()) || 'bot';
         return safeAnswerCallback(cb.id, t(lang, 'dm_start_required_alert', { bot }), true);
       }
-      await safeAnswerCallback(cb.id, t(lang, 'dm_sent_payer'), false);
+      await safeAnswerCallback(cb.id, t(lang, 'dm_sent_buyer_picker'), false);
     }
     return;
   }
 
-  // Picked suggested payer
-  if (action === 'pp') {
-    const payerResidentId = Number(parts[3]);
+  // Apply chosen buyer
+  if (action === 'ab') {
+    if (purchase.status === 'bought') {
+      return safeAnswerCallback(cb.id, t(lang, 'purchase_already_bought'), true);
+    }
+    const targetResidentId = Number(parts[3]) || null;
+    const updated = await updatePurchase(purchase.id, {
+      assignedResidentId: targetResidentId,
+      assignMode: targetResidentId ? 'pinned' : 'open',
+    });
+
+    await safeAnswerCallback(cb.id, t(lang, 'saved'), false);
+    await refreshPurchaseCard(group, updated);
+    if (updated.cycleId) await refreshScheduleMessage(updated.cycleId);
+
+    const residentsById = await getResidentsMap(group.id);
+    const target = targetResidentId ? residentsById.get(targetResidentId) : null;
+    const confirmText = target
+      ? t(lang, 'purchase_reassigned_ok', {
+          item: escHtml(updated.itemName),
+          name: mentionResident(target),
+        })
+      : t(lang, 'purchase_reassigned_open', {
+          item: escHtml(updated.itemName),
+        });
+
+    if (cb.message?.message_id) {
+      await sendOrEditMessage(chatId, cb.message.message_id, confirmText);
+    }
+
+    // Best-effort DM notification to the newly assigned buyer
+    if (target?.tgUserId && target.tgUserId !== user.id) {
+      const callerRes = await getResidentByTgUser(group.id, user.id);
+      const byLabel = callerRes ? mentionResident(callerRes) : escHtml(user.first_name || 'Resident');
+      await trySendDm(
+        target.tgUserId,
+        t(lang, 'purchase_assigned_dm_notify', {
+          title: escHtml(group.title),
+          by: byLabel,
+          item: escHtml(updated.itemName),
+        }),
+        {
+          reply_markup: {
+            inline_keyboard: [[
+              { text: t(lang, 'btn_mark_bought'), callback_data: `p:bg:${updated.id}` },
+              { text: t(lang, 'btn_choose_buyer'), callback_data: `p:as:${updated.id}` },
+            ]],
+          },
+        },
+      );
+    }
+    return;
+  }
+
+  // Request compensation from Joint Fund (defaulting to Treasurer)
+  if (action === 'rf') {
+    const payerId = group.treasurerResidentId ?? null;
     const updated = await updatePurchase(purchase.id, {
       reimburseStatus: 'requested',
-      reimbursePayerResidentId: payerResidentId,
+      reimbursePayerResidentId: payerId,
       reimburseRequestedAt: nowUnix(),
     });
     const isPrivate = cb.message?.chat?.type === 'private';
@@ -491,7 +538,6 @@ async function sendOrUpdateReimbursementMessage(group, purchase, chatId, message
   const replyMarkup = {
     inline_keyboard: [[
       { text: t(lang, 'btn_mark_compensated'), callback_data: `p:pd:${purchase.id}` },
-      { text: t(lang, 'btn_suggest_payer'), callback_data: `p:sp:${purchase.id}` },
     ]],
   };
 
@@ -588,7 +634,6 @@ export async function handlePurchaseCostReply(message, promptState) {
       inline_keyboard: [
         [
           { text: t(lang, 'btn_request_reimb'), callback_data: `p:rf:${updated.id}` },
-          { text: t(lang, 'btn_suggest_payer'), callback_data: `p:sp:${updated.id}` },
         ],
         [
           { text: t(lang, 'btn_no_reimb_needed'), callback_data: `p:nr:${updated.id}` },

@@ -122,7 +122,7 @@ export const STRINGS = {
     dm_sent_checkoff: '👑 Check-off menu sent to DM!',
     dm_sent_swap: '🔄 Swap menu sent to DM!',
     dm_sent_photo: '📸 Check your DM to send the photo proof.',
-    dm_sent_payer: '👤 Payer list sent to DM!',
+    dm_sent_buyer_picker: '👤 Resident list sent to DM!',
     dm_start_required_alert: 'Start a private chat with @{bot} first so I can message you privately without spamming the group.',
     dm_open_bot_prompt: '💬 Open the bot in DM to continue:',
     dm_open_bot_btn: '💬 Open in DM',
@@ -186,12 +186,16 @@ export const STRINGS = {
     purchase_unpaid_header: '💰 <b>Unpaid Joint Fund Reimbursements:</b>',
     btn_claim_purchase: "🛒 I'll buy it",
     btn_mark_bought: '✅ Bought',
+    btn_choose_buyer: '👤 Choose Buyer',
     btn_enter_cost_dm: '💵 Enter cost (DM)',
     btn_request_reimb: '💰 Request Joint Fund',
-    btn_suggest_payer: '👤 Suggest Person',
     btn_mark_compensated: '💸 Mark Compensated',
     btn_no_reimb_needed: '✅ No reimbursement needed',
     purchase_claimed: '🛒 {name} claimed <b>{item}</b>.',
+    purchase_pick_buyer: '👤 <b>{title}</b>\nWho should buy <b>{item}</b>?',
+    purchase_reassigned_ok: '✅ Assigned <b>{item}</b> to {name}!',
+    purchase_reassigned_open: '✅ <b>{item}</b> is now open for anyone to claim.',
+    purchase_assigned_dm_notify: '🛒 <b>{title}</b>\n{by} assigned you to buy <b>{item}</b>.',
     purchase_already_bought: 'This purchase is already marked as bought.',
     purchase_cost_prompt:
       '💵 Reply to this message with the cost of <b>{item}</b> in <b>{currency}</b> (e.g. <code>250</code>).\n' +
@@ -204,13 +208,12 @@ export const STRINGS = {
     purchase_reimb_posted_group: '✅ Reimbursement request posted to <b>{title}</b>!',
     purchase_cost_invalid: 'Please send a valid number (for example: <code>150</code> or <code>99.50</code>), or tap Skip.',
     purchase_cost_saved: '✅ Saved cost: <b>{amount} {currency}</b> for <b>{item}</b>.\nNeed compensation from the joint fund?',
-    purchase_pick_payer: '👤 Who should compensate {buyer} for <b>{item}</b> ({amount} {currency}) from the joint fund?',
     purchase_reimb_sent:
       '💰 <b>Joint Fund Reimbursement Request</b>\n' +
       'Item: <b>{item}</b>\n' +
       'Buyer: {buyer}\n' +
       'Amount: <b>{amount} {currency}</b>\n' +
-      'Suggested payer: {payer}',
+      'Joint fund: {payer}',
     purchase_compensated_done: '💸 Marked <b>{item}</b> as compensated!',
     purchase_not_allowed: 'Only the buyer, suggested payer, or an admin can do this.',
 
@@ -508,7 +511,7 @@ export const STRINGS = {
     dm_sent_checkoff: '👑 Меню відмітки надіслано в особисті!',
     dm_sent_swap: '🔄 Меню обміну надіслано в особисті!',
     dm_sent_photo: '📸 Перевірте особисті, щоб надіслати фото.',
-    dm_sent_payer: '👤 Список платників надіслано в особисті!',
+    dm_sent_buyer_picker: '👤 Список мешканців надіслано в особисті!',
     dm_start_required_alert: 'Спочатку запустіть особистий чат із @{bot}, щоб бот надсилав меню приватно без спаму в групі.',
     dm_open_bot_prompt: '💬 Відкрийте бота в особистих, щоб продовжити:',
     dm_open_bot_btn: '💬 Відкрити в особистих',
@@ -572,12 +575,16 @@ export const STRINGS = {
     purchase_unpaid_header: '💰 <b>Очікують компенсації зі спільної каси:</b>',
     btn_claim_purchase: '🛒 Я куплю',
     btn_mark_bought: '✅ Куплено',
+    btn_choose_buyer: '👤 Обрати покупця',
     btn_enter_cost_dm: '💵 Вказати суму (в особистих)',
     btn_request_reimb: '💰 Запитати з каси',
-    btn_suggest_payer: '👤 Запропонувати когось',
     btn_mark_compensated: '💸 Компенсовано',
     btn_no_reimb_needed: '✅ Компенсація не потрібна',
     purchase_claimed: '🛒 {name} взяв(ла) покупку <b>{item}</b>.',
+    purchase_pick_buyer: '👤 <b>{title}</b>\nХто має купити <b>{item}</b>?',
+    purchase_reassigned_ok: '✅ Покупку <b>{item}</b> призначено для {name}!',
+    purchase_reassigned_open: '✅ Покупка <b>{item}</b> тепер вільна — може взяти будь-хто.',
+    purchase_assigned_dm_notify: '🛒 <b>{title}</b>\n{by} попросив(ла) вас купити <b>{item}</b>.',
     purchase_already_bought: 'Ця покупка вже позначена як куплена.',
     purchase_cost_prompt:
       '💵 Дайте відповідь на це повідомлення сумою покупки <b>{item}</b> у <b>{currency}</b> (напр. <code>250</code>).\n' +
@@ -590,13 +597,12 @@ export const STRINGS = {
     purchase_reimb_posted_group: '✅ Запит компенсації опубліковано в <b>{title}</b>!',
     purchase_cost_invalid: 'Введіть коректне число (наприклад: <code>150</code> або <code>99.50</code>) або натисніть Пропустити.',
     purchase_cost_saved: '✅ Збережено суму: <b>{amount} {currency}</b> для <b>{item}</b>.\nПотрібна компенсація зі спільної каси?',
-    purchase_pick_payer: '👤 Кому запропонувати компенсувати {buyer} за <b>{item}</b> ({amount} {currency}) зі спільної каси?',
     purchase_reimb_sent:
       '💰 <b>Запит компенсації зі спільної каси</b>\n' +
       'Товар: <b>{item}</b>\n' +
       'Купив(ла): {buyer}\n' +
       'Сума: <b>{amount} {currency}</b>\n' +
-      'Запропонований платник: {payer}',
+      'Спільна каса: {payer}',
     purchase_compensated_done: '💸 Позначено <b>{item}</b> як компенсовано!',
     purchase_not_allowed: 'Це може зробити лише покупець, запропонований платник або адмін.',
 

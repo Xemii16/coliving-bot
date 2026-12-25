@@ -148,7 +148,7 @@ test('when DM is blocked (403), no group prompt is sent and /start cost_<id> ope
   assert.ok(dmPrompt.params.text.includes('Trash bags'));
 });
 
-test('buyer can suggest a specific roommate from DM to compensate from joint fund', async () => {
+test('cost entry offers only Request Joint Fund or No reimbursement needed, and p:nr clears buttons', async () => {
   resetMockState({
     apiHandler: (method) => {
       if (method === 'getChatMember') return { status: 'member' };
@@ -157,7 +157,6 @@ test('buyer can suggest a specific roommate from DM to compensate from joint fun
 
   const group = await ensureGroup({ id: -1002, title: 'Loft' });
   const bob = await enrollResident(group.id, { id: 201, first_name: 'Bob' });
-  const cara = await enrollResident(group.id, { id: 202, first_name: 'Cara' });
   const p = await createAndPostPurchase(group, { itemName: 'Toilet paper', assignMode: 'pinned', pinnedResidentId: bob.id });
 
   await handlePurchaseCallback(
@@ -169,43 +168,57 @@ test('buyer can suggest a specific roommate from DM to compensate from joint fun
     { type: 'purchase_cost', groupId: group.id, purchaseId: p.id },
   );
 
-  // Suggest Cara specifically from DM -> posts reimbursement request to group (-1002)
+  const savedDm = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 201).at(-1);
+  const cbs = savedDm.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.deepEqual(cbs, [`p:rf:${p.id}`, `p:nr:${p.id}`]);
+
+  // Clicking "No reimbursement needed" sets reimburseStatus = 'skipped' and clears buttons on group card
   await handlePurchaseCallback(
     { id: 'c2', from: { id: 201, first_name: 'Bob' }, message: { chat: { id: 201, type: 'private' }, message_id: 11 } },
-    ['p', 'pp', String(p.id), String(cara.id)],
+    ['p', 'nr', String(p.id)],
   );
-  let cur = await getPurchaseById(p.id);
-  assert.equal(cur.reimburseStatus, 'requested');
-  assert.equal(cur.reimbursePayerResidentId, cara.id);
-  assert.ok(getApiCalls('sendMessage').some((c) => c.params.chat_id === -1002 && c.params.text.includes('320')));
+  const cur = await getPurchaseById(p.id);
+  assert.equal(cur.reimburseStatus, 'skipped');
+  const cardEdit = getApiCalls('editMessageText').filter((c) => c.params.message_id === p.groupMessageId).at(-1);
+  assert.deepEqual(cardEdit.params.reply_markup.inline_keyboard, []);
+});
 
-  // Non-admin/non-buyer/non-payer cannot mark compensated
-  await handlePurchaseCallback(
-    { id: 'c3', from: { id: 999, first_name: 'Stranger' }, message: { chat: { id: -1002, type: 'supergroup' }, message_id: cur.reimburseMessageId } },
-    ['p', 'pd', String(p.id)],
-  );
-  cur = await getPurchaseById(p.id);
-  assert.equal(cur.reimburseStatus, 'requested');
+test('Choose Buyer (p:as) opens DM picker (zero group spam), reassigns purchase, and notifies new buyer', async () => {
+  resetMockState({
+    apiHandler: (method) => {
+      if (method === 'getChatMember') return { status: 'member' };
+    },
+  });
 
-  // Cara marks compensated
-  await handlePurchaseCallback(
-    { id: 'c4', from: { id: 202, first_name: 'Cara' }, message: { chat: { id: -1002, type: 'supergroup' }, message_id: cur.reimburseMessageId } },
-    ['p', 'pd', String(p.id)],
-  );
-  cur = await getPurchaseById(p.id);
-  assert.equal(cur.reimburseStatus, 'compensated');
+  const group = await ensureGroup({ id: -1004, title: 'Share House' });
+  const bob = await enrollResident(group.id, { id: 201, first_name: 'Bob' });
+  const cara = await enrollResident(group.id, { id: 202, first_name: 'Cara', username: 'cara_ok' });
+  const p = await createAndPostPurchase(group, { itemName: 'Dish tabs', assignMode: 'pinned', pinnedResidentId: bob.id });
+  const groupSendsBefore = getApiCalls('sendMessage').filter((c) => c.params.chat_id === -1004).length;
 
-  // Tapping Suggest Person (p:sp) in group sends picker to DM, NOT editing group card
-  const editsBefore = getApiCalls('editMessageText').filter((c) => c.params.chat_id === -1002).length;
+  // Bob taps Choose Buyer on the group card -> picker goes to Bob's DM
   await handlePurchaseCallback(
-    { id: 'c5', from: { id: 201, first_name: 'Bob' }, message: { chat: { id: -1002, type: 'supergroup' }, message_id: p.groupMessageId } },
-    ['p', 'sp', String(p.id)],
+    { id: 'as1', from: { id: 201, first_name: 'Bob' }, message: { chat: { id: -1004, type: 'supergroup' }, message_id: p.groupMessageId } },
+    ['p', 'as', String(p.id)],
   );
-  assert.equal(
-    getApiCalls('editMessageText').filter((c) => c.params.chat_id === -1002).length,
-    editsBefore,
+  assert.equal(getApiCalls('sendMessage').filter((c) => c.params.chat_id === -1004).length, groupSendsBefore);
+
+  const pickerMsg = getApiCalls('sendMessage').filter((c) => c.params.chat_id === 201).at(-1);
+  assert.ok(pickerMsg);
+  const caraBtn = pickerMsg.params.reply_markup.inline_keyboard.flat().find((b) => b.callback_data === `p:ab:${p.id}:${cara.id}`);
+  assert.ok(caraBtn);
+  assert.ok(caraBtn.text.includes('Cara (@cara_ok)'));
+
+  // Bob picks Cara -> updates purchase, edits group card in-place, notifies Cara in DM
+  await handlePurchaseCallback(
+    { id: 'ab1', from: { id: 201, first_name: 'Bob' }, message: { chat: { id: 201, type: 'private' }, message_id: 20 } },
+    ['p', 'ab', String(p.id), String(cara.id)],
   );
-  assert.ok(getApiCalls('sendMessage').some((c) => c.params.chat_id === 201 && c.params.reply_markup?.inline_keyboard?.length > 0));
+  const updated = await getPurchaseById(p.id);
+  assert.equal(updated.assignedResidentId, cara.id);
+  assert.equal(updated.assignMode, 'pinned');
+  assert.equal(getApiCalls('sendMessage').filter((c) => c.params.chat_id === -1004).length, groupSendsBefore);
+  assert.ok(getApiCalls('sendMessage').some((c) => c.params.chat_id === 202 && c.params.text.includes('Dish tabs')));
 });
 
 test('admin purchase wizard only offers immediate (now) or recurring every N days', async () => {
