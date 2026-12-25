@@ -21,6 +21,7 @@ import {
 import { pickNextPurchaseResident } from './rotation.js';
 import {
   escHtml,
+  formatResidentLabel,
   mentionResident,
   renderPurchaseMessage,
   buildPurchaseKeyboard,
@@ -189,7 +190,7 @@ export async function handlePurchaseCallback(cb, parts) {
     });
     await safeAnswerCallback(
       cb.id,
-      t(lang, 'purchase_claimed', { name: resident.displayName, item: purchase.itemName }).replace(/<[^>]+>/g, ''),
+      t(lang, 'purchase_claimed', { name: formatResidentLabel(resident), item: purchase.itemName }).replace(/<[^>]+>/g, ''),
       false,
     );
     await refreshPurchaseCard(group, updated);
@@ -293,7 +294,7 @@ export async function handlePurchaseCallback(cb, parts) {
 
     const keyboard = candidates.map((r) => [
       {
-        text: r.id === group.treasurerResidentId ? `💰 ${r.displayName}` : r.displayName,
+        text: (r.id === group.treasurerResidentId ? `💰 ${formatResidentLabel(r)}` : formatResidentLabel(r)).slice(0, 60),
         callback_data: `p:pp:${purchase.id}:${r.id}`,
       },
     ]);

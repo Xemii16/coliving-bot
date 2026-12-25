@@ -19,6 +19,7 @@ import {
 } from './dbHelpers.js';
 import {
   escHtml,
+  formatResidentLabel,
   mentionResident,
   assignmentStatusIcon,
   safeAnswerCallback,
@@ -44,10 +45,10 @@ export async function handleGroupCallback(cb, parts) {
     if (!group) return safeAnswerCallback(cb.id, 'Group not found', true);
     const existing = await getResidentByTgUser(group.id, user.id);
     if (existing?.status === 'active') {
-      return safeAnswerCallback(cb.id, t(group.lang, 'join_already', { name: existing.displayName }), false);
+      return safeAnswerCallback(cb.id, t(group.lang, 'join_already', { name: formatResidentLabel(existing) }), false);
     }
     const enrolled = await enrollResident(group.id, user);
-    await safeAnswerCallback(cb.id, t(group.lang, 'join_success', { name: enrolled.displayName }), false);
+    await safeAnswerCallback(cb.id, t(group.lang, 'join_success', { name: formatResidentLabel(enrolled) }), false);
     await sendGroupMessageWithMigration(
       group,
       t(group.lang, 'join_success', { name: mentionResident(enrolled) }),
@@ -369,7 +370,7 @@ export async function handleGroupCallback(cb, parts) {
     if (!isTarget && !isAdmin) {
       return safeAnswerCallback(
         cb.id,
-        t(group.lang, 'swap_only_target', { to: toRes?.displayName || '' }),
+        t(group.lang, 'swap_only_target', { to: toRes ? formatResidentLabel(toRes) : '' }),
         true,
       );
     }
@@ -454,7 +455,7 @@ export async function buildAdminCheckoffMessage(group, cycle) {
   const residentsById = await getResidentsMap(group.id);
   const keyboard = assignments.map((a) => {
     const res = residentsById.get(a.residentId);
-    const label = `${assignmentStatusIcon(a)} ${a.sectionName} — ${res?.displayName || '?'}`;
+    const label = `${assignmentStatusIcon(a)} ${a.sectionName} — ${res ? formatResidentLabel(res, '?') : '?'}`;
     return [{ text: label.slice(0, 60), callback_data: `g:at:${a.id}` }];
   });
   return {
@@ -474,7 +475,7 @@ async function buildSwapTargetPicker(group, cycle, fromAsgn) {
   const keyboard = others.map((r) => {
     const targetTask = cycleAsgns.find((a) => !a.isRest && a.residentId === r.id);
     const suffix = targetTask ? ` (${targetTask.sectionName})` : '';
-    return [{ text: `${r.displayName}${suffix}`.slice(0, 60), callback_data: `g:st:${fromAsgn.id}:${r.id}` }];
+    return [{ text: `${formatResidentLabel(r)}${suffix}`.slice(0, 60), callback_data: `g:st:${fromAsgn.id}:${r.id}` }];
   });
   return {
     text: t(lang, 'swap_pick_to', { section: escHtml(fromAsgn.sectionName) }),

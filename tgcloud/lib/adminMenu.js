@@ -38,6 +38,7 @@ import {
 } from './dbHelpers.js';
 import {
   escHtml,
+  formatResidentLabel,
   safeAnswerCallback,
   sendOrEditMessage,
   sendGroupMessageWithMigration,
@@ -293,6 +294,26 @@ export async function handleAdminCallback(cb, parts) {
     await sendOrEditMessage(chatId, messageId, t(lang, 'adm_wiz_res_name'), {
       reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:r:${group.id}`)] },
     });
+    return;
+  }
+  if (action === 'rnum') {
+    const rid = Number(parts[3]);
+    const r = await getResidentById(rid);
+    if (!r || r.groupId !== group.id) {
+      return renderResidentsMenu(chatId, group, messageId);
+    }
+    await kv.set(
+      dmStateKey(userId),
+      { step: 'res_set_number', groupId: group.id, residentId: rid },
+      { ttl: DM_STATE_TTL_SEC },
+    );
+    await safeAnswerCallback(cb.id);
+    await sendOrEditMessage(
+      chatId,
+      messageId,
+      t(lang, 'adm_wiz_res_number', { name: escHtml(formatResidentLabel(r)) }),
+      { reply_markup: { inline_keyboard: [cancelRow(lang, group.id, `a:rdt:${group.id}:${rid}`)] } },
+    );
     return;
   }
   if (action === 'rj') {
@@ -720,7 +741,7 @@ export async function handleAdminCallback(cb, parts) {
     const active = await listActiveResidents(group.id);
     const keyboard = active.map((r) => [
       {
-        text: r.id === group.treasurerResidentId ? `✅ ${r.displayName}` : r.displayName,
+        text: (r.id === group.treasurerResidentId ? `✅ ${formatResidentLabel(r)}` : formatResidentLabel(r)).slice(0, 60),
         callback_data: `a:pts:${group.id}:${r.id}`,
       },
     ]);
@@ -853,7 +874,7 @@ async function renderResidentsMenu(chatId, group, messageId) {
   const keyboard = list.map((r) => {
     const icon = r.status === 'active' ? '🟢' : r.status === 'paused' ? '⏸' : '🆕';
     const crown = r.isBotAdmin ? ' 👑' : '';
-    return [{ text: `${icon} ${r.displayName}${crown}`, callback_data: `a:rdt:${group.id}:${r.id}` }];
+    return [{ text: `${icon} ${formatResidentLabel(r)}${crown}`.slice(0, 60), callback_data: `a:rdt:${group.id}:${r.id}` }];
   });
   keyboard.push([
     { text: t(lang, 'adm_res_add'), callback_data: `a:rn:${group.id}` },
@@ -875,8 +896,10 @@ async function renderResidentDetail(chatId, group, residentId, messageId) {
   const tgLabel = r.tgUserId ? (r.username ? `@${r.username}` : `ID ${r.tgUserId}`) : 'Manual';
   const text = t(lang, 'adm_res_detail', {
     name: escHtml(r.displayName),
+    id: r.id,
     status: t(lang, `status_${r.status}`),
     tg: escHtml(tgLabel),
+    number: r.contactNumber ? escHtml(r.contactNumber) : t(lang, 'none'),
     botAdmin: r.isBotAdmin ? t(lang, 'yes') : t(lang, 'no'),
   });
 
@@ -886,6 +909,7 @@ async function renderResidentDetail(chatId, group, residentId, messageId) {
   } else {
     keyboard.push([{ text: t(lang, 'adm_res_toggle_pause'), callback_data: `a:rt:${group.id}:${r.id}` }]);
   }
+  keyboard.push([{ text: t(lang, 'adm_res_set_number'), callback_data: `a:rnum:${group.id}:${r.id}` }]);
   keyboard.push([
     { text: t(lang, 'adm_res_up'), callback_data: `a:ru:${group.id}:${r.id}` },
     { text: t(lang, 'adm_res_down'), callback_data: `a:rd:${group.id}:${r.id}` },
@@ -1050,7 +1074,7 @@ async function renderSpecialsMenu(chatId, group, messageId) {
       ? t(lang, 'adm_sp_repeat', { n: sp.repeatEveryCycles, due: sp.cyclesUntilDue })
       : t(lang, 'adm_sp_oneoff');
     const who = sp.pinnedResidentId && resById.has(sp.pinnedResidentId)
-      ? t(lang, 'adm_sp_pinned', { name: resById.get(sp.pinnedResidentId).displayName })
+      ? t(lang, 'adm_sp_pinned', { name: formatResidentLabel(resById.get(sp.pinnedResidentId)) })
       : t(lang, 'adm_sp_auto');
     lines.push('', `• <b>${escHtml(sp.title)}</b>\n  ${escHtml(target)} · ${escHtml(rep)} · ${escHtml(who)}`);
     keyboard.push([{ text: `🗑 ${sp.title}`, callback_data: `a:qx:${group.id}:${sp.id}` }]);
@@ -1072,7 +1096,7 @@ async function renderSpecialAssigneePicker(chatId, group, userId, state, message
   const keyboard = [
     [{ text: `🔄 ${t(lang, 'adm_sp_auto')}`, callback_data: `a:qp:${group.id}:0` }],
     ...active.map((r) => [
-      { text: `📌 ${r.displayName}`, callback_data: `a:qp:${group.id}:${r.id}` },
+      { text: `📌 ${formatResidentLabel(r)}`.slice(0, 60), callback_data: `a:qp:${group.id}:${r.id}` },
     ]),
     cancelRow(lang, group.id, `a:q:${group.id}`),
   ];
@@ -1089,7 +1113,7 @@ async function renderPurchasesMenu(chatId, group, messageId) {
   const treasurer = group.treasurerResidentId ? await getResidentById(group.treasurerResidentId) : null;
 
   const text = t(lang, 'adm_pur_title', {
-    treasurer: treasurer ? escHtml(treasurer.displayName) : t(lang, 'none'),
+    treasurer: treasurer ? escHtml(formatResidentLabel(treasurer)) : t(lang, 'none'),
     currency: escHtml(group.currency),
     allowBuy: group.allowResidentPurchases ? t(lang, 'yes') : t(lang, 'no'),
     rules: rules.length,
@@ -1127,7 +1151,7 @@ async function renderPurchaseAssigneePicker(chatId, group, userId, state, messag
       { text: `🙋 ${t(lang, 'assign_open')}`, callback_data: `a:pas:${group.id}:o` },
     ],
     ...active.map((r) => [
-      { text: `📌 ${r.displayName}`, callback_data: `a:pas:${group.id}:${r.id}` },
+      { text: `📌 ${formatResidentLabel(r)}`.slice(0, 60), callback_data: `a:pas:${group.id}:${r.id}` },
     ]),
     cancelRow(lang, group.id, `a:p:${group.id}`),
   ];
@@ -1148,13 +1172,13 @@ async function renderPendingPurchasesMenu(chatId, group, messageId) {
     lines.push('', t(lang, 'adm_pur_pending_empty'));
   } else {
     for (const p of pending) {
-      const who = p.assignedResidentId ? resById.get(p.assignedResidentId)?.displayName || '?' : t(lang, 'assign_open');
+      const who = p.assignedResidentId ? formatResidentLabel(resById.get(p.assignedResidentId), '?') : t(lang, 'assign_open');
       lines.push(`• 🛒 <b>${escHtml(p.itemName)}</b> — ${escHtml(who)}`);
     }
     if (unpaid.length > 0) {
       lines.push('', t(lang, 'purchase_unpaid_header'));
       for (const p of unpaid) {
-        const buyer = resById.get(p.boughtByResidentId ?? p.assignedResidentId)?.displayName || '?';
+        const buyer = formatResidentLabel(resById.get(p.boughtByResidentId ?? p.assignedResidentId), '?');
         lines.push(`• 💰 <b>${escHtml(p.itemName)}</b>: ${p.costAmount ?? '?'} ${escHtml(p.currency || group.currency)} (${escHtml(buyer)})`);
         keyboard.push([{ text: `${t(lang, 'btn_mark_compensated')} · ${p.itemName.slice(0, 18)}`, callback_data: `a:ppd:${group.id}:${p.id}` }]);
       }
@@ -1223,9 +1247,20 @@ export async function handleDmWizardInput(message, state) {
   }
 
   if (state.step === 'res_add_name') {
-    await addManualResident(group.id, text);
+    const pipeIdx = text.indexOf('|');
+    const namePart = pipeIdx >= 0 ? text.slice(0, pipeIdx).trim() : text;
+    const numPart = pipeIdx >= 0 ? text.slice(pipeIdx + 1).trim() : null;
+    await addManualResident(group.id, namePart || text, numPart || null);
     await kv.delete(dmStateKey(userId));
     await renderResidentsMenu(chatId, group, null);
+    return;
+  }
+
+  if (state.step === 'res_set_number') {
+    const contactNumber = text === '-' ? null : text.slice(0, 32);
+    await updateResident(state.residentId, { contactNumber });
+    await kv.delete(dmStateKey(userId));
+    await renderResidentDetail(chatId, group, state.residentId, null);
     return;
   }
 

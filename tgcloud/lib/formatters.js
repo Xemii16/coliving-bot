@@ -11,13 +11,39 @@ export function escHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
+function residentDisambiguatorParts(resident, fallback = 'Resident') {
+  const base = String(resident.displayName || fallback).trim() || fallback;
+  const extras = [];
+  if (resident.username) {
+    const handle = `@${String(resident.username).replace(/^@/, '')}`;
+    if (base.toLowerCase() !== handle.toLowerCase()) {
+      extras.push(handle);
+    }
+  }
+  if (resident.contactNumber) {
+    const num = String(resident.contactNumber).trim();
+    if (num) extras.push(num);
+  }
+  if (extras.length === 0 && !base.startsWith('@') && resident.id != null) {
+    extras.push(`#${resident.id}`);
+  }
+  return { base, extras };
+}
+
+export function formatResidentLabel(resident, fallback = 'Resident') {
+  if (!resident) return fallback;
+  const { base, extras } = residentDisambiguatorParts(resident, fallback);
+  return extras.length > 0 ? `${base} (${extras.join(' · ')})` : base;
+}
+
 export function mentionResident(resident, fallback = 'Resident') {
   if (!resident) return escHtml(fallback);
-  const name = escHtml(resident.displayName || fallback);
-  if (resident.tgUserId) {
-    return `<a href="tg://user?id=${resident.tgUserId}">${name}</a>`;
-  }
-  return `<b>${name}</b>`;
+  const { base, extras } = residentDisambiguatorParts(resident, fallback);
+  const name = escHtml(base);
+  const baseHtml = resident.tgUserId
+    ? `<a href="tg://user?id=${resident.tgUserId}">${name}</a>`
+    : `<b>${name}</b>`;
+  return extras.length > 0 ? `${baseHtml} (${escHtml(extras.join(' · '))})` : baseHtml;
 }
 
 export function assignmentStatusIcon(assignment) {
@@ -322,7 +348,7 @@ export function renderStatsMessage(group, stats) {
   for (const row of stats.rows) {
     lines.push(
       t(lang, 'stats_row', {
-        name: escHtml(row.resident.displayName),
+        name: escHtml(formatResidentLabel(row.resident)),
         done: row.done,
         assigned: row.assigned,
         rests: row.rests,

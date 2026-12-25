@@ -227,14 +227,21 @@ export const STRINGS = {
     adm_res_add: '➕ Add Manual Resident',
     adm_res_post_join: '📣 Post Join Button',
     adm_res_join_posted: 'Join button posted to the group!',
-    adm_res_detail: '👤 <b>{name}</b>\nStatus: <b>{status}</b>\nTelegram: <b>{tg}</b>\nDelegated bot admin: <b>{botAdmin}</b>',
+    adm_res_detail:
+      '👤 <b>{name}</b> (#{id})\n' +
+      'Status: <b>{status}</b>\n' +
+      'Telegram: <b>{tg}</b>\n' +
+      'Number / tag: <b>{number}</b>\n' +
+      'Delegated bot admin: <b>{botAdmin}</b>',
     adm_res_toggle_pause: '⏸ Pause / Resume',
     adm_res_approve: '✅ Add to Active',
+    adm_res_set_number: '🔢 Set Number / Tag',
     adm_res_up: '⬆️ Move Up',
     adm_res_down: '⬇️ Move Down',
     adm_res_toggle_admin: '👑 Toggle Bot Admin',
     adm_res_remove: '🗑 Remove',
-    adm_wiz_res_name: 'Send the resident’s name (e.g. <code>Olena</code>), or /cancel:',
+    adm_wiz_res_name: 'Send the resident’s name (optionally with number/tag after <code>|</code>, e.g. <code>Olena | +380991234567</code> or <code>Olena | Room 4</code>), or /cancel:',
+    adm_wiz_res_number: 'Send a number or short tag for <b>{name}</b> (e.g. <code>+380991234567</code>, <code>Room 4</code>, or <code>-</code> to clear), or /cancel:',
 
     // Admin: Sections
     adm_sec_title: '🧹 <b>Rooms &amp; Sections — {title}</b>\nEach section can bundle multiple tasks (e.g. floor + sink) and require 1+ people.',
@@ -590,14 +597,21 @@ export const STRINGS = {
     adm_res_add: '➕ Додати вручну',
     adm_res_post_join: '📣 Кнопка в групу',
     adm_res_join_posted: 'Кнопку «Приєднатися» надіслано в групу!',
-    adm_res_detail: '👤 <b>{name}</b>\nСтатус: <b>{status}</b>\nTelegram: <b>{tg}</b>\nДелегований адмін бота: <b>{botAdmin}</b>',
+    adm_res_detail:
+      '👤 <b>{name}</b> (#{id})\n' +
+      'Статус: <b>{status}</b>\n' +
+      'Telegram: <b>{tg}</b>\n' +
+      'Номер / тег: <b>{number}</b>\n' +
+      'Делегований адмін бота: <b>{botAdmin}</b>',
     adm_res_toggle_pause: '⏸ Пауза / Активувати',
     adm_res_approve: '✅ Додати в активні',
+    adm_res_set_number: '🔢 Номер / тег',
     adm_res_up: '⬆️ Вище',
     adm_res_down: '⬇️ Нижче',
     adm_res_toggle_admin: '👑 Адмін бота',
     adm_res_remove: '🗑 Видалити',
-    adm_wiz_res_name: 'Надішліть імʼя мешканця (напр. <code>Олена</code>) або /cancel:',
+    adm_wiz_res_name: 'Надішліть імʼя мешканця (за бажанням через <code>|</code> додайте номер/тег, напр. <code>Олена | +380991234567</code> або <code>Олена | Кімната 4</code>) або /cancel:',
+    adm_wiz_res_number: 'Надішліть номер або короткий тег для <b>{name}</b> (напр. <code>+380991234567</code>, <code>Кімната 4</code> або <code>-</code>, щоб очистити) або /cancel:',
 
     // Admin: Sections
     adm_sec_title: '🧹 <b>Кімнати та зони — {title}</b>\nКожна зона може обʼєднувати кілька завдань (напр. підлога + раковина) і вимагати 1+ людей.',

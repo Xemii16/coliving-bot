@@ -194,9 +194,10 @@ export async function enrollResident(groupId, tgUser) {
   return inserted[0] ?? await getResidentByTgUser(groupId, tgUser.id);
 }
 
-export async function addManualResident(groupId, displayName) {
+export async function addManualResident(groupId, displayName, contactNumber = null) {
   const clean = String(displayName || '').trim().slice(0, 64);
   if (!clean) return null;
+  const cleanNumber = contactNumber ? String(contactNumber).trim().slice(0, 32) : null;
   const sortOrder = await getNextResidentSortOrder(groupId);
   const inserted = await db
     .insert(residents)
@@ -204,6 +205,7 @@ export async function addManualResident(groupId, displayName) {
       groupId,
       tgUserId: null,
       username: null,
+      contactNumber: cleanNumber || null,
       displayName: clean,
       status: 'active',
       isBotAdmin: false,

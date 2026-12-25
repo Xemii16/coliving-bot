@@ -48,6 +48,7 @@ export const residents = table('residents', {
   groupId: integer('group_id').notNull(),
   tgUserId: integer('tg_user_id'),
   username: text('username'),
+  contactNumber: text('contact_number'),
   displayName: text('display_name').notNull(),
   status: text('status').notNull().default('active'), // 'active' | 'paused' | 'discovered' | 'removed'
   isBotAdmin: boolean('is_bot_admin').notNull().default(false),
