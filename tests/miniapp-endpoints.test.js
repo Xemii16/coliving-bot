@@ -247,6 +247,50 @@ test('purchaseAction handles create, claim, reassign, markBought, saveCostAndRei
   );
   assert.equal(out.data.purchases.recentBought.length, 0);
   assert.equal(out.data.purchases.unpaid.length, 0);
+
+  // Non-admin can create auto_rotate and open purchases, but cannot pin a buyer
+  out = await purchaseAction(
+    { groupId: group.id, action: 'createPurchase', itemName: 'Paper towels', assignMode: 'auto_rotate' },
+    makeCtx(2, 'Bob'),
+  );
+  assert.ok(out.data.purchases.pending.some((p) => p.itemName === 'Paper towels'));
+
+  out = await purchaseAction(
+    { groupId: group.id, action: 'createPurchase', itemName: 'Sponge pack', assignMode: 'open' },
+    makeCtx(2, 'Bob'),
+  );
+  assert.ok(out.data.purchases.pending.some((p) => p.itemName === 'Sponge pack'));
+
+  await assert.rejects(
+    () =>
+      purchaseAction(
+        {
+          groupId: group.id,
+          action: 'createPurchase',
+          itemName: 'Bleach',
+          assignMode: 'pinned',
+          pinnedResidentId: bob.id,
+        },
+        makeCtx(2, 'Bob'),
+      ),
+    (err) => err instanceof EndpointError && err.parameters.code === 'FORBIDDEN',
+  );
+
+  // Admin can still create a pinned purchase
+  out = await purchaseAction(
+    {
+      groupId: group.id,
+      action: 'createPurchase',
+      itemName: 'Bleach',
+      assignMode: 'pinned',
+      pinnedResidentId: bob.id,
+    },
+    makeCtx(1, 'Admin'),
+  );
+  assert.equal(
+    out.data.purchases.pending.find((p) => p.itemName === 'Bleach').assignedResidentId,
+    bob.id,
+  );
 });
 
 test('adminAction enforces admin permission and covers full admin configuration lifecycle', async () => {

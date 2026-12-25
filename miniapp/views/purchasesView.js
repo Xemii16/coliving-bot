@@ -180,15 +180,19 @@ export function renderPurchasesView(state, ctx) {
           <select name="assignMode" id="pur-assign-mode">
             <option value="auto_rotate">🔄 ${esc(t(lang, 'auto_rotate'))}</option>
             <option value="open">🙋 ${esc(t(lang, 'open'))}</option>
-            <option value="pinned">📌 ${esc(t(lang, 'pinned'))}</option>
+            ${data.isAdmin ? `<option value="pinned">📌 ${esc(t(lang, 'pinned'))}</option>` : ''}
           </select>
         </div>
-        <div class="field" id="pur-buyer-wrap" style="display:none">
-          <label>${esc(t(lang, 'field_buyer'))}</label>
-          <select name="pinnedResidentId">
-            ${activeRes.map((r) => `<option value="${r.id}">${esc(r.label)}</option>`).join('')}
-          </select>
-        </div>
+        ${
+          data.isAdmin
+            ? `<div class="field" id="pur-buyer-wrap" style="display:none">
+                 <label>${esc(t(lang, 'field_buyer'))}</label>
+                 <select name="pinnedResidentId">
+                   ${activeRes.map((r) => `<option value="${r.id}">${esc(r.label)}</option>`).join('')}
+                 </select>
+               </div>`
+            : ''
+        }
         <button type="submit" class="btn btn-block">${esc(t(lang, 'add'))}</button>
       </form>
     `;
@@ -196,9 +200,11 @@ export function renderPurchasesView(state, ctx) {
     openModal(t(lang, 'modal_add_purchase_title'), body, (modalEl) => {
       const modeSel = modalEl.querySelector('#pur-assign-mode');
       const wrap = modalEl.querySelector('#pur-buyer-wrap');
-      modeSel.addEventListener('change', () => {
-        wrap.style.display = modeSel.value === 'pinned' ? 'flex' : 'none';
-      });
+      if (wrap) {
+        modeSel.addEventListener('change', () => {
+          wrap.style.display = modeSel.value === 'pinned' ? 'flex' : 'none';
+        });
+      }
       modalEl.querySelector('#add-pur-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget);

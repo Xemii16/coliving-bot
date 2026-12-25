@@ -53,6 +53,11 @@ export default async function (input, ctx) {
     const assignMode = ['auto_rotate', 'pinned', 'open'].includes(input?.assignMode)
       ? input.assignMode
       : 'auto_rotate';
+    if (!isAdmin && assignMode === 'pinned') {
+      throw new EndpointError('Only admins can pin a specific buyer when adding a purchase', {
+        code: 'FORBIDDEN',
+      });
+    }
     let pinnedResidentId = null;
     if (assignMode === 'pinned') {
       const pid = Number(input?.pinnedResidentId);
